@@ -98,8 +98,8 @@ def _symbol_map_for(allowed_symbols: str) -> dict[str, str]:
     names = {s.strip() for s in allowed_symbols.split(",") if s.strip()}
     for name in names:
         canon = canonicalize(name)
-        if canon is None or micros.get(canon) != name:
-            continue
+        if canon is None or micros.get(canon) != name or micros[canon] == roots[canon]:
+            continue  # not a micro name (NG has no micro, so NG is full size)
         if roots[canon] in names or canon in names:
             raise RuntimeError(
                 f"TRADER_ALLOWED_SYMBOLS names both {canon} and {name}: keep one "
@@ -223,8 +223,8 @@ class IronbeamBroker(BrokerBase):
                 logger.warning(f"[Ironbeam] {method} {path} returned 401 — logging in again")
                 self._login()
                 return self._request(
-                method, path, params=params, body=body, auth=auth, timeout=timeout, _retried=True
-            )
+                    method, path, params=params, body=body, auth=auth, timeout=timeout, _retried=True
+                )
             retry_after = resp_headers.get("Retry-After")
             if status in (429, 503) and retry_after is not None:
                 try:
@@ -234,8 +234,8 @@ class IronbeamBroker(BrokerBase):
                 logger.warning(f"[Ironbeam] {method} {path} returned {status} — retrying in {wait:g}s")
                 self._sleep(wait)
                 return self._request(
-                method, path, params=params, body=body, auth=auth, timeout=timeout, _retried=True
-            )
+                    method, path, params=params, body=body, auth=auth, timeout=timeout, _retried=True
+                )
 
         try:
             payload = resp.json()

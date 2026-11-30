@@ -253,6 +253,11 @@ def test_contract_size_follows_the_symbol_list():
     assert (m["GC"], m["Gold"], m["SI"], m["CL"]) == ("MGC", "MGC", "SIL", "CL")
 
 
+def test_product_without_a_micro_trades_full_size():
+    assert _symbol_map_for("NG")["NG"] == "NG"
+    assert _symbol_map_for("MES,NG")["Natural Gas"] == "NG"
+
+
 def test_symbol_list_naming_both_sizes_is_refused():
     with pytest.raises(RuntimeError, match="both ES and MES"):
         _symbol_map_for("ES,MES")
