@@ -247,7 +247,10 @@ CL (→ USO), GC (→ GLD), SI (→ SLV), NG (→ UNG), and AAPL. See
 `qs_trader_symbols.INSTRUMENTS` for the full alias list.
 
 Alpaca supports **equities and ETFs only** — futures names are mapped to correlated
-ETFs. See [docs/brokers.md](docs/brokers.md).
+ETFs. Ironbeam trades the CME Group futures themselves, in the size you
+name in `TRADER_ALLOWED_SYMBOLS` (`MES` trades micros, `ES` full size; the most-traded contract month is
+resolved daily; see `ironbeam_symbol_map()`). See
+[docs/brokers.md](docs/brokers.md).
 
 ---
 
@@ -269,6 +272,89 @@ The bot has **two layers** of safety, applied in this order:
 | `true` | Real orders to Alpaca **paper** account |
 | `false` | Real orders to Alpaca **live** account — **real money** |
 
+### Ironbeam (`TRADER_BROKER=ironbeam`)
+
+REST API v3, CME Group futures (the size named in `TRADER_ALLOWED_SYMBOLS`) in **whole contracts**, long
+and short. There is no fractional trading, so no dust positions.
+
+**Credentials.** Set `IRONBEAM_API_KEY`, `IRONBEAM_USERNAME` (the trader id, e.g.
+`DEMO…`) and `IRONBEAM_PASSWORD`. Leave `IRONBEAM_ACCOUNT_ID` empty unless the
+login sees several accounts (startup then lists them). `IRONBEAM_BASE_URL`
+defaults to `https://api.ironbeamapi.com`; set it only if the onboarding material
+names another host.
+
+**Demo vs live.** Live and simulated accounts are separate Ironbeam deployments
+with separate keys: the key decides which one you trade, not a flag here (the
+startup banner prints `LIVE (IRONBEAM)` for any real broker; the
+`Connected to Ironbeam … account=` line shows which account it is).
+
+**First check (read-only, places no orders):**
+
+```bash
+uv run python scripts/smoke_ironbeam.py
+```
+
+It logs in and prints the contract chosen for each allowed symbol, quotes,
+balances and positions.
+
+**Running without Docker.** `IRONBEAM_*` settings are read from the environment,
+not from `.env` by the app, so pass the file to uv (Docker Compose already does):
+
+```bash
+uv run --env-file .env live-trader
+```
+
+**Contract month.** For each product the broker takes, among listed contracts
+more than `IRONBEAM_ROLL_DAYS` from expiry, the one with the most open interest
+(so silver trades December, not a thin November delivery month), cached per day.
+While the account holds a contract, that one is traded until flat.
+
+**Sizing.** Every order is at least one contract (≈ $35k for one MES, ≈ $350k
+for one ES or GC, ≈ $200k for one SI at late-2026 prices), whatever `TRADER_DAILY_START_CAPITAL`
+says. Repeated signals in one direction add a contract per interval per symbol,
+and each contract ties up margin. On a small account use a long interval
+(`TRADER_EXECUTION_INTERVAL_MINUTES=30`–`60`) and few symbols.
+The contract size is the one you name in `TRADER_ALLOWED_SYMBOLS`: `MES`,
+`MNQ`, `MYM`, `M2K`, `MCL`, `MGC` or `SIL` trade micros; `ES`, `NQ`, `YM`,
+`RTY`, `CL`, `GC`, `SI` and any other name (`SPY`, `S&P500`, `Gold`, …) trade
+full-size contracts, 10× larger (5× for silver), which only suit large
+accounts. Natural gas has no micro here. An empty list trades every symbol full size. Naming both
+sizes of one product (`ES,MES`) stops the bot at startup.
+
+**Delayed prices.** Without a market-data subscription, the demo account's
+quotes can be about 10 minutes old (seen on our demo account in November
+2026). The prices the bot logs for its orders then differ from the fills, and
+the unrealized PnL Ironbeam reports while positions are open can be off. Realized
+PnL comes from the fills and is right.
+
+**Order type.** Orders are market orders by default. With
+`IRONBEAM_USE_MARKET_ORDERS=false` they are limit orders at the last price; one
+not filled within `IRONBEAM_FILL_TIMEOUT_S` (10 s) stays working, so unfilled
+orders can add up between signals until the next close cancels them.
+`IRONBEAM_HTTP_TIMEOUT_S` (15 s) limits each request; placing an order always
+waits at least 35 s for Ironbeam's answer.
+
+**The whole account.** The bot treats the account as its own: at every close it
+cancels **all** working orders, including stops you placed by hand, and closes
+every position, including ones it did not open. Use a separate account for
+manual trading.
+
+**Order checks.** Ironbeam can reject an order without saying why, so the broker
+logs read-only checks (set `IRONBEAM_DIAGNOSTICS=false` to turn them off; they
+add about 1.5 s before an order and never block one). Search the log for:
+
+| Log text | Shows |
+|---|---|
+| `CHECK` (startup) | account trading state, margin room, held contracts, working orders, expiry, thin books |
+| `PRE-ORDER` | position, order book, margin before and after, and the expected outcome |
+| `ORDER RESULT` | accepted or rejected, whether the expectation held, and the causes that fit |
+| `AFTER REJECTION` | account state, all three margin tiers and the contract's session state |
+
+The expectation uses a rule inferred from demo rejections, not a documented one:
+maintenance margin after the order must stay under the start-of-day cash. It is
+an estimate: on 2026-11-25 an order it expected to be rejected was accepted.
+Nothing stops an order on the strength of it.
+
 ### Recommended progression
 
 ```env
@@ -282,4 +368,7 @@ ALPACA_PAPER=true
 # 3. Live trading — only after paper results look correct
 TRADER_BROKER=alpaca
 ALPACA_PAPER=false
+
+# Ironbeam: run smoke_ironbeam.py, then the bot on a demo key, before a live key
+TRADER_BROKER=ironbeam
 ```
