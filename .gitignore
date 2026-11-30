@@ -9,8 +9,10 @@ wheels/
 # Virtual environments
 .venv
 
-# Secrets
+# Secrets (.env and each bot's .env.<broker>)
 .env
+.env.*
+!.env.example
 .envrc
 
 # Logs

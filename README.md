@@ -18,9 +18,12 @@ An algorithmic trading bot that streams real-time signals from [QuantumSignals](
 
 ## Quick Start
 
-### 1. Create your `.env` file
+Each bot trades one broker account. Its settings live in a file named after the
+broker: `.env.alpaca` or `.env.ironbeam`.
 
-Copy `.env.example` or create a new `.env` file in the project folder.
+### 1. Create the bot's settings file
+
+Copy `.env.example` to `.env.alpaca` and fill it in:
 
 ```env
 # Required:
@@ -44,33 +47,32 @@ TRADER_DAILY_START_CAPITAL=100000
 ### 2. Run with Docker Compose
 
 ```bash
-docker compose up
+docker compose --profile alpaca up
 ```
 
-The bot starts in the foreground, streams signals, and executes trades. Logs are saved to the `./logs` folder.
+The bot starts in the foreground, streams signals, and executes trades. Logs are
+saved to `./logs/alpaca`. For Ironbeam, use `.env.ironbeam` and `--profile
+ironbeam`; to run both, see [Deployment](#deployment).
 
 ### 3. Check logs
 
 ```bash
 # Follow live output
-docker compose logs -f
+docker compose logs -f alpaca
 
 # One log file per trading day per process run.
 # Filename = session_<trading-day>_<process-start-time>.log
-ls logs/
+ls logs/alpaca/
 # session_2026-05-14_09-00-00.log
 # session_2026-05-15_09-00-00.log
 # session_2026-05-18_09-00-00.log   # Mon (Sat/Sun skipped)
 # session_2026-05-18_14-30-15.log   # Same-day restart → new file
-
-# Open today's logs (may be multiple if you restarted)
-ls logs/session_$(date +%Y-%m-%d)_*.log
 ```
 
 ### 4. Stop with Docker Compose
 
 ```bash
-docker compose stop
+docker compose stop alpaca
 ```
 
 If `TRADER_CLOSE_ON_EXIT=true` (the default), the bot cancels working orders and closes **every position in
@@ -78,10 +80,83 @@ the account**, including ones it did not open, whenever it stops. See [Ending ev
 
 ---
 
+## Deployment
+
+Run every bot from one checkout of `master` on the server. Each bot is a
+service in `docker-compose.yml` with its own settings file and log folder:
+
+| Bot | Settings | Logs |
+|---|---|---|
+| `alpaca` | `.env.alpaca` | `logs/alpaca/` |
+| `ironbeam` | `.env.ironbeam` | `logs/ironbeam/` |
+
+**First setup**
+
+1. Clone the repository and stay on `master`.
+2. For each bot, copy `.env.example` to its settings file and fill it in. Each
+   bot needs its own `QUANTUMSIGNALS_API_KEY` line and `TRADER_BROKER`
+   (`alpaca` or `ironbeam`).
+3. Create `.env` with the bots to run. Docker Compose reads this file; the bots
+   do not:
+
+   ```env
+   COMPOSE_PROFILES=alpaca,ironbeam
+   ```
+
+4. Start them:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+**Day to day**
+
+| Task | Command |
+|---|---|
+| Update after a merge | `git pull`, then `docker compose up -d --build` |
+| Follow one bot | `docker compose logs -f ironbeam` |
+| Stop one bot (closes its positions) | `docker compose stop ironbeam` |
+| Stop all bots | `docker compose stop` |
+| See what runs | `docker compose ps` |
+
+**Rules**
+
+- **One bot per broker account.** Each bot closes everything on its account, so
+  two bots must never share one.
+- **Stop with `docker compose stop`**, which gives a bot 3 minutes to close its
+  positions. `docker kill` closes nothing.
+- A crash or reboot restarts the bots (`restart: unless-stopped`); on start,
+  each closes what an earlier run left open.
+- Use `TRADER_RUN_DAYS=0` (run every day). With `TRADER_RUN_DAYS=1` the bot
+  exits after a day and the restart policy starts it again.
+- Changing a settings file takes effect on the next `docker compose up -d`.
+
+**Adding a broker** takes a settings file and a service in
+`docker-compose.yml`, copied from `ironbeam` with the broker's name.
+
+**Moving from the single `trader` service** (one-time, before pulling this
+version): stop the old bot first, so it closes its positions and two bots never
+trade one account.
+
+```bash
+docker compose stop
+```
+
+```bash
+docker compose down
+```
+
+Then rename `.env` to `.env.alpaca`, create the new `.env` with
+`COMPOSE_PROFILES=alpaca`, `git pull` and start as above. Old logs stay in
+`logs/`; new ones go to `logs/alpaca/`.
+
+---
+
 ## Configuration Reference
 
-All settings are passed as environment variables in the `.env` file (or via Docker
-`--env-file`). One CLI override is also supported:
+All settings are environment variables, kept in each bot's settings file
+(`.env.alpaca`, `.env.ironbeam`; `.env` when you run without Docker). One CLI
+override is also supported:
 
 ```bash
 uv run live-trader --execution-interval 10   # overrides TRADER_EXECUTION_INTERVAL_MINUTES
@@ -291,17 +366,17 @@ startup banner prints `LIVE (IRONBEAM)` for any real broker; the
 **First check (read-only, places no orders):**
 
 ```bash
-uv run python scripts/smoke_ironbeam.py
+uv run --env-file .env.ironbeam python scripts/smoke_ironbeam.py
 ```
 
 It logs in and prints the contract chosen for each allowed symbol, quotes,
 balances and positions.
 
 **Running without Docker.** `IRONBEAM_*` settings are read from the environment,
-not from `.env` by the app, so pass the file to uv (Docker Compose already does):
+not from a file by the app, so pass the file to uv (Docker Compose already does):
 
 ```bash
-uv run --env-file .env live-trader
+uv run --env-file .env.ironbeam live-trader
 ```
 
 **Contract month.** For each product the broker takes, among listed contracts

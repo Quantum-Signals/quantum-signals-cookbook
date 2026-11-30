@@ -19,4 +19,6 @@ RUN mkdir -p logs
 
 ENV PYTHONUNBUFFERED=1
 
-ENTRYPOINT ["uv", "run", "live-trader"]
+# --no-sync: run what was installed above; a plain `uv run` would install the
+# dev tools (pytest, ipykernel) from the network on every start.
+ENTRYPOINT ["uv", "run", "--no-sync", "live-trader"]
