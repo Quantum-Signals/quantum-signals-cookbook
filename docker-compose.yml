@@ -1,18 +1,31 @@
+# One bot per broker account. Each bot reads its own settings file and writes
+# its own logs; all bots run the same image.
+#
+#   alpaca   → .env.alpaca   → logs/alpaca/
+#   ironbeam → .env.ironbeam → logs/ironbeam/
+#
+# Choose which bots run with COMPOSE_PROFILES in .env (e.g. alpaca,ironbeam),
+# or with --profile on the command line. Never point two bots at one account:
+# each bot closes everything on its account.
+x-trader: &trader
+  build:
+    context: .
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  # Time to close positions on `docker compose stop` (Docker allows 10 s by default).
+  stop_grace_period: 3m
+
 services:
-  trader:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: live-trader:latest
-    container_name: live-trader
-
-    env_file:
-      - .env
-
+  alpaca:
+    <<: *trader
+    profiles: [alpaca]
+    env_file: .env.alpaca
     volumes:
-      # Persist daily log files on the host
-      - ./logs:/app/logs
+      - ./logs/alpaca:/app/logs
 
-    restart: unless-stopped
-    # Time to close positions on `docker compose stop` (Docker allows 10 s by default).
-    stop_grace_period: 3m
+  ironbeam:
+    <<: *trader
+    profiles: [ironbeam]
+    env_file: .env.ironbeam
+    volumes:
+      - ./logs/ironbeam:/app/logs
