@@ -1,7 +1,7 @@
 """Read-only Ironbeam check: login, account, front months, quotes, balances, positions.
 
 Places no orders. Reads IRONBEAM_* (and TRADER_ALLOWED_SYMBOLS) from the environment
-and .env; pass the bot's file with `uv run --env-file .env.ironbeam`.
+and .env; e.g. `uv run --env-file .env python scripts/smoke_ironbeam.py`.
 Each section runs on its own: if one fails (e.g. Ironbeam times out), the
 error is printed and the remaining sections still run. Exits non-zero when
 any section failed.

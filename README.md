@@ -18,19 +18,21 @@ An algorithmic trading bot that streams real-time signals from [QuantumSignals](
 
 ## Quick Start
 
-Each bot trades one broker account. Its settings live in a file named after the
-broker: `.env.alpaca` or `.env.ironbeam`.
+Each bot trades one broker account. All settings are environment variables that
+Docker Compose passes to the bots. Set them in a `.env` file, or in your shell
+environment, e.g. by running Compose under a secrets manager such as Infisical.
+The commands below assume `.env`; with a secrets manager, run them under its
+wrapper.
 
-### 1. Create the bot's settings file
+### 1. Provide the settings
 
-Copy `.env.example` to `.env.alpaca` and fill it in:
+Set the variables in your environment, or copy `.env.example` to `.env` and fill it in:
 
 ```env
 # Required:
 QUANTUMSIGNALS_API_KEY=your_qs_api_key_here
 
 # Alpaca paper trading:
-TRADER_BROKER=alpaca
 ALPACA_API_KEY=your_alpaca_api_key_here
 ALPACA_SECRET_KEY=your_alpaca_secret_key_here
 ALPACA_PAPER=true
@@ -51,8 +53,8 @@ docker compose --profile alpaca up
 ```
 
 The bot starts in the foreground, streams signals, and executes trades. Logs are
-saved to `./logs/alpaca`. For Ironbeam, use `.env.ironbeam` and `--profile
-ironbeam`; to run both, see [Deployment](#deployment).
+saved to `./logs/alpaca`. For Ironbeam, set the `IRONBEAM_*` variables and use
+`--profile ironbeam`; to run both, see [Deployment](#deployment).
 
 ### 3. Check logs
 
@@ -83,27 +85,25 @@ the account**, including ones it did not open, whenever it stops. See [Ending ev
 ## Deployment
 
 Run every bot from one checkout of `master` on the server. Each bot is a
-service in `docker-compose.yml` with its own settings file and log folder:
+service in `docker-compose.yml` that writes its own log folder:
 
-| Bot | Settings | Logs |
+| Bot | Broker variables | Logs |
 |---|---|---|
-| `alpaca` | `.env.alpaca` | `logs/alpaca/` |
-| `ironbeam` | `.env.ironbeam` | `logs/ironbeam/` |
+| `alpaca` | `ALPACA_*` | `logs/alpaca/` |
+| `ironbeam` | `IRONBEAM_*` | `logs/ironbeam/` |
+| `simulated` | `SIM_*` (no broker, no real orders) | `logs/simulated/` |
+
+Both bots share `QUANTUMSIGNALS_API_KEY` and every `TRADER_*` setting. Each
+service sets its own `TRADER_BROKER`, so that variable is ignored. A bot receives only
+the variables listed in `docker-compose.yml`; an unset one falls back to the
+bot's default.
 
 **First setup**
 
 1. Clone the repository and stay on `master`.
-2. For each bot, copy `.env.example` to its settings file and fill it in. Each
-   bot needs its own `QUANTUMSIGNALS_API_KEY` line and `TRADER_BROKER`
-   (`alpaca` or `ironbeam`).
-3. Create `.env` with the bots to run. Docker Compose reads this file; the bots
-   do not:
-
-   ```env
-   COMPOSE_PROFILES=alpaca,ironbeam
-   ```
-
-4. Start them:
+2. Set the variables from `.env.example`, plus
+   `COMPOSE_PROFILES=alpaca,ironbeam` for the bots to run.
+3. Start them:
 
    ```bash
    docker compose up -d --build
@@ -113,7 +113,7 @@ service in `docker-compose.yml` with its own settings file and log folder:
 
 | Task | Command |
 |---|---|
-| Update after a merge | `git pull`, then `docker compose up -d --build` |
+| Update after a merge or a settings change | `git pull`, then `docker compose up -d --build` |
 | Follow one bot | `docker compose logs -f ironbeam` |
 | Stop one bot (closes its positions) | `docker compose stop ironbeam` |
 | Stop all bots | `docker compose stop` |
@@ -129,33 +129,24 @@ service in `docker-compose.yml` with its own settings file and log folder:
   each closes what an earlier run left open.
 - Use `TRADER_RUN_DAYS=0` (run every day). With `TRADER_RUN_DAYS=1` the bot
   exits after a day and the restart policy starts it again.
-- Changing a settings file takes effect on the next `docker compose up -d`.
+- A changed setting takes effect on the next `docker compose up -d`.
+- A new setting in the code reaches the bots only once it is added to
+  `docker-compose.yml`.
 
-**Adding a broker** takes a settings file and a service in
-`docker-compose.yml`, copied from `ironbeam` with the broker's name.
+**Adding a broker** takes a service in `docker-compose.yml`, copied from
+`ironbeam` with the broker's name and its own variables.
 
 **Moving from the single `trader` service** (one-time, before pulling this
-version): stop the old bot first, so it closes its positions and two bots never
-trade one account.
-
-```bash
-docker compose stop
-```
-
-```bash
-docker compose down
-```
-
-Then rename `.env` to `.env.alpaca`, create the new `.env` with
-`COMPOSE_PROFILES=alpaca`, `git pull` and start as above. Old logs stay in
-`logs/`; new ones go to `logs/alpaca/`.
+version): stop the old bot with `docker compose stop`, so it closes its
+positions and two bots never trade one account, then `docker compose down`.
+Keep the settings in `.env` (add `COMPOSE_PROFILES=alpaca`), `git pull` and start as above.
+Old logs stay in `logs/`; new ones go to `logs/alpaca/`.
 
 ---
 
 ## Configuration Reference
 
-All settings are environment variables, kept in each bot's settings file
-(`.env.alpaca`, `.env.ironbeam`; `.env` when you run without Docker). One CLI
+All settings are environment variables, set in `.env` or in the environment. One CLI
 override is also supported:
 
 ```bash
@@ -366,17 +357,17 @@ startup banner prints `LIVE (IRONBEAM)` for any real broker; the
 **First check (read-only, places no orders):**
 
 ```bash
-uv run --env-file .env.ironbeam python scripts/smoke_ironbeam.py
+uv run --env-file .env python scripts/smoke_ironbeam.py
 ```
 
 It logs in and prints the contract chosen for each allowed symbol, quotes,
 balances and positions.
 
 **Running without Docker.** `IRONBEAM_*` settings are read from the environment,
-not from a file by the app, so pass the file to uv (Docker Compose already does):
+not from `.env` by the app, so pass the file to uv:
 
 ```bash
-uv run --env-file .env.ironbeam live-trader
+uv run --env-file .env live-trader
 ```
 
 **Contract month.** For each product the broker takes, among listed contracts
@@ -431,6 +422,9 @@ an estimate: on 2026-11-25 an order it expected to be rejected was accepted.
 Nothing stops an order on the strength of it.
 
 ### Recommended progression
+
+Under Docker Compose, choose the step with the profile (`simulated`, `alpaca`,
+`ironbeam`) rather than `TRADER_BROKER`.
 
 ```env
 # 1. Verify signals + strategy logic (no broker needed)

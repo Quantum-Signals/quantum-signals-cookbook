@@ -1,12 +1,43 @@
-# One bot per broker account. Each bot reads its own settings file and writes
-# its own logs; all bots run the same image.
+# One bot per broker account. All bots run the same image and write their own
+# logs:
 #
-#   alpaca   → .env.alpaca   → logs/alpaca/
-#   ironbeam → .env.ironbeam → logs/ironbeam/
+#   alpaca    → logs/alpaca/
+#   ironbeam  → logs/ironbeam/
+#   simulated → logs/simulated/ (no broker, no real orders)
 #
-# Choose which bots run with COMPOSE_PROFILES in .env (e.g. alpaca,ironbeam),
-# or with --profile on the command line. Never point two bots at one account:
-# each bot closes everything on its account.
+# Settings come from .env next to this file or from the environment Compose
+# runs in (e.g. under a secrets manager). Each bot gets only
+# the variables listed below. A name with no value is passed through when set
+# and left out when not, so the bot falls back to its own default; the
+# defaults live in the settings classes, not here.
+#
+# Choose which bots run with COMPOSE_PROFILES (e.g. alpaca,ironbeam), or with
+# --profile on the command line. Never point two bots at one account: each bot
+# closes everything on its account.
+
+# Settings every bot reads (src/trader/config.py). TRADER_BROKER is set per
+# service below and is deliberately not passed through.
+x-trader-env: &trader-env
+  # Checked for every service, active or not, so only secrets that all bots
+  # need can be required here.
+  QUANTUMSIGNALS_API_KEY: ${QUANTUMSIGNALS_API_KEY:?QUANTUMSIGNALS_API_KEY must be set}
+  TRADER_STRATEGY:
+  TRADER_ALLOWED_SYMBOLS:
+  TRADER_SYMBOL_CAPITAL:
+  TRADER_DAILY_START_CAPITAL:
+  TRADER_CLOSE_ON_EXIT:
+  TRADER_CLOSE_ON_START:
+  TRADER_FOLLOW_SIGNAL_WINDOWS:
+  TRADER_US_MARKET_CALENDAR:
+  TRADER_EXECUTION_INTERVAL_MINUTES:
+  TRADER_ACCOUNT_INFO_INTERVAL_MINUTES:
+  TRADER_SESSION_START_TIME:
+  TRADER_SESSION_END_TIME:
+  TRADER_SESSION_TIMEZONE:
+  TRADER_RUN_DAYS:
+  TRADER_MAX_STREAM_RETRIES:
+  TRADER_SIGNAL_QUEUE_MAXSIZE:
+
 x-trader: &trader
   build:
     context: .
@@ -19,13 +50,45 @@ services:
   alpaca:
     <<: *trader
     profiles: [alpaca]
-    env_file: .env.alpaca
+    environment:
+      <<: *trader-env
+      TRADER_BROKER: alpaca
+      # qs_trader_broker_alpaca/settings.py
+      ALPACA_API_KEY:
+      ALPACA_SECRET_KEY:
+      ALPACA_PAPER:
+      ALPACA_USE_MARKET_ORDERS:
     volumes:
       - ./logs/alpaca:/app/logs
 
   ironbeam:
     <<: *trader
     profiles: [ironbeam]
-    env_file: .env.ironbeam
+    environment:
+      <<: *trader-env
+      TRADER_BROKER: ironbeam
+      # qs_trader_broker_ironbeam/settings.py
+      IRONBEAM_API_KEY:
+      IRONBEAM_USERNAME:
+      IRONBEAM_PASSWORD:
+      IRONBEAM_ACCOUNT_ID:
+      IRONBEAM_BASE_URL:
+      IRONBEAM_USE_MARKET_ORDERS:
+      IRONBEAM_ROLL_DAYS:
+      IRONBEAM_FILL_TIMEOUT_S:
+      IRONBEAM_HTTP_TIMEOUT_S:
+      IRONBEAM_DIAGNOSTICS:
     volumes:
       - ./logs/ironbeam:/app/logs
+
+  # Real signals, no broker: fills are simulated and no orders leave the box.
+  simulated:
+    <<: *trader
+    profiles: [simulated]
+    environment:
+      <<: *trader-env
+      TRADER_BROKER: simulated
+      # qs_trader_broker_core/settings.py
+      SIM_PRICE_JITTER:
+    volumes:
+      - ./logs/simulated:/app/logs
