@@ -1,14 +1,14 @@
-# QuantumSignals Python Client — Quickstart
+# QuantumSignals Python Client
 
-Get started with the QuantumSignals API using the official Python client (`quantumsignals-client` ≥ 0.9.0).
+How to use the QuantumSignals API directly with the official Python client, `quantumsignals-client` (version 0.9.0 or later).
 
-**Live trader integration:** this repo's bot consumes the signal stream automatically — see [README.md](README.md) for Docker deployment and [architecture.md](architecture.md) for how signals map to orders.
+You do not need this to run the bot: it reads the signal stream for you. See the [README](../README.md) to run the bot and [architecture.md](architecture.md) for how signals become orders.
 
 ---
 
 ## Prerequisites
 
-- Python 3.12+ (3.10+ supported by the client; this repo requires 3.12)
+- Python 3.12 or later (required by this repository)
 - A QuantumSignals API key from [quantumsignals.ai](https://quantumsignals.ai) or your administrator
 
 ## Installation
@@ -29,10 +29,9 @@ The client uses API key authentication:
 from quantumsignals.client import Client
 
 client = Client(api_key="qsk_your_api_key_here")
-print("Client ready!")
 ```
 
-For production, load the key from the environment (same variable the live trader uses):
+Avoid writing the key in code: read it from the environment instead (the bot uses the same variable):
 
 ```python
 import os
@@ -112,15 +111,17 @@ for signal in recent.signals:
 
 ## Symbol names
 
-QuantumSignals may emit several alias formats for the same instrument. The live trader accepts all of these in `TRADER_ALLOWED_SYMBOLS` and maps them to tradable instruments:
+QuantumSignals may use several names for the same instrument:
 
-| Format | Examples | Notes |
-|---|---|---|
-| Futures roots | `ES`, `NQ` | Common stream format |
-| Full index names | `S&P500`, `Nasdaq100` | Also used in catalog metadata |
-| ETF tickers | `SPY`, `QQQ` | Mapped by the `momentum` strategy on Alpaca |
+| Format | Examples |
+|---|---|
+| Futures roots | `ES`, `NQ` |
+| Full index names | `S&P500`, `Nasdaq100` |
+| ETF tickers | `SPY`, `QQQ` |
 
-Set `TRADER_ALLOWED_SYMBOLS` using the **QS signal symbol**, not necessarily the ETF ticker the bot trades on Alpaca (e.g. `S&P500,Nasdaq100`, not `SPY,QQQ`).
+All of these refer to the same instrument, so any of them works in the bot's
+`TRADER_ALLOWED_SYMBOLS`. On Ironbeam the name also chooses the contract size;
+see the [README](../README.md#symbols) for the full list.
 
 ---
 
@@ -199,15 +200,15 @@ with Client(api_key="qsk_your_api_key_here") as client:
     print(f"Found {len(catalog)} signals")
 
     for signal in client.stream_signals():
-        process_signal(signal)
-# Client automatically closes here
+        print(signal.symbol, signal.signal)
+# The client is closed here
 ```
 
 ---
 
 ## Advanced: Direct HTTP Integration
 
-For non-Python integrations, use raw HTTP with `httpx`. The Python client is still recommended — it handles auth, SSE parsing, and errors.
+The examples below call the HTTP API directly with `httpx` (`pip install httpx`), which shows the requests to make from any language. In Python, prefer the client: it handles authentication, stream parsing, reconnection and errors.
 
 ### Signal catalog
 
@@ -268,7 +269,9 @@ async def get_historical_predictions(signal_id: str):
         response.raise_for_status()
         return response.json()
 
-predictions = await get_historical_predictions("5min_sp500")
+import asyncio
+
+predictions = asyncio.run(get_historical_predictions("5min_sp500"))
 ```
 
 ---
@@ -279,4 +282,4 @@ predictions = await get_historical_predictions("5min_sp500")
 uv run python scripts/smoke_qs_connection.py
 ```
 
-Validates your API key, prints the signal catalog, and streams live signals without placing any orders.
+Validates your API key, prints the signal catalog, and streams live signals. It places no orders.

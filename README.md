@@ -1,374 +1,436 @@
 # QuantumSignals Live Trader
 
-An algorithmic trading bot that streams real-time signals from [QuantumSignals](https://quantumsignals.ai) and executes trades automatically through a pluggable broker (**Alpaca** included).
+A trading bot that receives real-time signals from [QuantumSignals](https://quantumsignals.ai) and places
+orders through a broker of your choice. It ships with three brokers:
 
-**Developer documentation:** [docs/architecture.md](docs/architecture.md): module map, position-sizing logic, local development.
+- **Simulated**: places no orders and uses made-up prices. Use it to try the bot safely.
+- **Alpaca**: trades US stocks and ETFs (paper or live account).
+- **Ironbeam**: trades CME Group futures.
 
-**Broker plugin architecture:** [docs/brokers.md](docs/brokers.md): architecture, implementing your own broker.
+You can add your own broker without changing the bot itself; see [docs/brokers.md](docs/brokers.md).
 
----
+> **Disclaimer.** This project is provided as example code, without warranty of any kind. It is not investment
+> advice. Trading carries a risk of loss. With a live account, the bot places real orders with real money.
+> Test with the simulated broker and a paper or demo account first, and review the code before you trust it
+> with capital.
 
-## Prerequisites
+## Contents
 
-- [Docker](https://docs.docker.com/get-docker/) installed on your machine
-- A **QuantumSignals** API key — get one at [quantumsignals.ai](https://quantumsignals.ai)
-- For Alpaca: **Alpaca** [account](https://alpaca.markets) and API keys
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Quick start with Docker](#quick-start-with-docker)
+- [Running without Docker](#running-without-docker)
+- [Brokers](#brokers)
+- [Symbols](#symbols)
+- [The momentum strategy](#the-momentum-strategy)
+- [The trading day](#the-trading-day)
+- [Logs](#logs)
+- [Configuration reference](#configuration-reference)
+- [Further documentation](#further-documentation)
 
----
+## How it works
 
-## Quick Start
+1. The bot connects to the QuantumSignals stream. Each signal says, for one instrument, whether the model
+   expects the price to go up, go down or stay stable.
+2. For each instrument you allow, the bot trades at most once per interval (5 minutes by default). An "up"
+   signal buys a slice, a "down" signal sells a slice, and "stable" holds.
+3. Each signal publishes a time window in which it may be traded and a time at which to exit. The bot follows
+   them.
+4. At the end of the trading day (15:55 New York by default) the bot closes every position, writes a daily
+   summary and waits for the next trading day.
 
-### 1. Create your `.env` file
+## Requirements
 
-Copy `.env.example` or create a new `.env` file in the project folder.
+- A QuantumSignals API key, from [quantumsignals.ai](https://quantumsignals.ai).
+- [Docker](https://docs.docker.com/get-docker/), or Python 3.12+ with [uv](https://docs.astral.sh/uv/) to
+  run without Docker.
+- For Alpaca: an [Alpaca](https://alpaca.markets) account and its API keys.
+- For Ironbeam: an [Ironbeam](https://www.ironbeam.com) account with API access (API key, trader ID and
+  password).
 
-```env
-# Required:
-QUANTUMSIGNALS_API_KEY=your_qs_api_key_here
+## Quick start with Docker
 
-# Alpaca paper trading:
-TRADER_BROKER=alpaca
-ALPACA_API_KEY=your_alpaca_api_key_here
-ALPACA_SECRET_KEY=your_alpaca_secret_key_here
-ALPACA_PAPER=true
+**1. Create your settings file.** Copy the example and set your QuantumSignals API key:
 
-# Strategy:
-TRADER_STRATEGY=momentum
-TRADER_ALLOWED_SYMBOLS=ES,NQ
-
-# Execution:
-TRADER_EXECUTION_INTERVAL_MINUTES=5
-TRADER_DAILY_START_CAPITAL=100000
+```bash
+cp .env.example .env
 ```
 
-### 2. Run with Docker Compose
+The example starts with the simulated broker, so no order reaches a real account. The minimum is:
+
+```env
+QUANTUMSIGNALS_API_KEY=your_qs_api_key_here
+TRADER_BROKER=simulated
+TRADER_ALLOWED_SYMBOLS=ES,NQ
+```
+
+`.env` holds your keys. It is listed in `.gitignore`; never commit it.
+
+**2. Start the bot:**
 
 ```bash
 docker compose up
 ```
 
-The bot starts in the foreground, streams signals, and executes trades. Logs are saved to the `./logs` folder.
+The bot runs in the foreground and prints its log. Add `-d` to run it in the background.
 
-### 3. Check logs
+**3. Follow the log** (when running in the background):
 
 ```bash
-# Follow live output
 docker compose logs -f
-
-# One log file per trading day per process run.
-# Filename = session_<trading-day>_<process-start-time>.log
-ls logs/
-# session_2026-05-14_09-00-00.log
-# session_2026-05-15_09-00-00.log
-# session_2026-05-18_09-00-00.log   # Mon (Sat/Sun skipped)
-# session_2026-05-18_14-30-15.log   # Same-day restart → new file
-
-# Open today's logs (may be multiple if you restarted)
-ls logs/session_$(date +%Y-%m-%d)_*.log
 ```
 
-### 4. Stop with Docker Compose
+The same log is also written to the `logs/` folder; see [Logs](#logs).
+
+**4. Stop the bot:**
 
 ```bash
 docker compose stop
 ```
 
-If `TRADER_CLOSE_ON_EXIT=true` (the default), the bot cancels working orders and closes **every position in
-the account**, including ones it did not open, whenever it stops. See [Ending every day flat](#ending-every-day-flat).
+When the bot stops, it cancels its working orders and closes **every position in the account**, including
+positions it did not open. Set `TRADER_CLOSE_ON_EXIT=false` to turn this off. See
+[The trading day](#the-trading-day).
 
----
+## Running without Docker
 
-## Configuration Reference
-
-All settings are passed as environment variables in the `.env` file (or via Docker
-`--env-file`). One CLI override is also supported:
+Install the dependencies once:
 
 ```bash
-uv run live-trader --execution-interval 10   # overrides TRADER_EXECUTION_INTERVAL_MINUTES
+uv sync
 ```
 
-### Required
-
-| Variable | Description |
-|---|---|
-| `QUANTUMSIGNALS_API_KEY` | Your QuantumSignals API key (always required, even with the simulated broker) |
-
-Alpaca credentials are required only when `TRADER_BROKER=alpaca`:
-
-| Variable | Description |
-|---|---|
-| `ALPACA_API_KEY` | Your Alpaca API key |
-| `ALPACA_SECRET_KEY` | Your Alpaca secret key |
-
-### Broker
-
-| Variable | Default | Description |
-|---|---|---|
-| `TRADER_BROKER` | `simulated` | Broker to use. `simulated` = no real orders (no Alpaca connection). Set to `alpaca` (or any other installed broker) to trade for real |
-| `ALPACA_PAPER` | `true` | Only applies when `TRADER_BROKER=alpaca`. `true` = Alpaca paper account, `false` = Alpaca live account (real money) |
-
-### Strategy
-
-| Variable | Default | Description |
-|---|---|---|
-| `TRADER_STRATEGY` | `momentum` | Trading strategy (`momentum` is the only option today) |
-| `TRADER_ALLOWED_SYMBOLS` | *(all)* | Comma-separated filter; any alias works (`ES`, `SPY`, `S&P500`). Empty = allow all catalog symbols |
-| `TRADER_EXECUTION_INTERVAL_MINUTES` | `5` | Minutes between executions per symbol (gated on signal timestamp) |
-
-### Risk & Behaviour
-
-| Variable | Default | Description |
-|---|---|---|
-| `TRADER_CLOSE_ON_EXIT` | `true` | Flatten all open positions when the bot stops |
-| `TRADER_CLOSE_ON_START` | same as `TRADER_CLOSE_ON_EXIT` | Flatten positions left by an earlier session before trading |
-| `TRADER_FOLLOW_SIGNAL_WINDOWS` | `true` | Trade each symbol only inside its signal's published entry window and close it at its exit time |
-| `TRADER_US_MARKET_CALENDAR` | `true` | Skip US market holidays; end the session at 12:55 New York on half days |
-| `TRADER_DAILY_START_CAPITAL` | `100000` | Splits this notional across active symbols for order sizing (used when `TRADER_SYMBOL_CAPITAL` is not set) |
-| `TRADER_SYMBOL_CAPITAL` | *(empty)* | Per-symbol capital allocation (e.g. `ES:60000,NQ:40000`). Overrides equal split of `TRADER_DAILY_START_CAPITAL` |
-| `TRADER_SIGNAL_QUEUE_MAXSIZE` | `0` | Max buffered signals (`0` = unlimited) |
-
-#### Per-symbol capital allocation
-
-By default, `TRADER_DAILY_START_CAPITAL` is split equally across all active symbols. Use `TRADER_SYMBOL_CAPITAL` for weighted allocation:
-
-```env
-# Equal split (default): $100k ÷ 2 = $50k per symbol
-TRADER_ALLOWED_SYMBOLS=ES,NQ
-TRADER_DAILY_START_CAPITAL=100000
-
-# Weighted allocation: 60% ES, 40% NQ
-TRADER_ALLOWED_SYMBOLS=ES,NQ
-TRADER_SYMBOL_CAPITAL=ES:60000,NQ:40000
-```
-
-- Format: `SYMBOL:AMOUNT,SYMBOL:AMOUNT` (comma-separated pairs)
-- Any alias works: `SPY:60000` is equivalent to `ES:60000`
-- **Partial configuration:** symbols not listed get equal share of the **remaining** capital after explicit allocations (not `TRADER_DAILY_START_CAPITAL / n_symbols`)
-
-**Example (partial configuration):**
-```env
-TRADER_DAILY_START_CAPITAL=150000
-TRADER_ALLOWED_SYMBOLS=RTY,YM,ES
-TRADER_SYMBOL_CAPITAL=RTY:100000  # Only RTY specified
-```
-- RTY → $100,000 (explicit)
-- YM → $25,000 (remaining $50k ÷ 2)
-- ES → $25,000 (remaining $50k ÷ 2)
-
-**Warnings:** The bot logs warnings at startup if:
-- A symbol in `TRADER_SYMBOL_CAPITAL` is not in `TRADER_ALLOWED_SYMBOLS` (allocation ignored)
-- Explicit allocations exceed `TRADER_DAILY_START_CAPITAL` (unconfigured symbols get $0)
-
-### Session window & multi-day mode
-
-By default the bot runs **indefinitely** across multiple trading days. At the
-end of every session it flattens positions, logs a daily summary, resets its
-per-day counters, sleeps over the night/weekend, and resumes when the next
-weekday's session start arrives. A cumulative run summary is printed when you
-finally stop the bot (Ctrl-C).
-
-#### Ending every day flat
-
-With `TRADER_CLOSE_ON_EXIT=true`:
-
-| What happens | What the bot does |
-|---|---|
-| Session end | Cancels working orders, closes everything and checks with the broker. Not flat: tries again every minute for 10 minutes, then every 15 minutes while idle |
-| Ctrl-C, `docker compose stop`, `kill`, closed terminal, crash, lost signal stream | Closes everything, then exits. A second Ctrl-C does not interrupt it; five more force quit |
-| Forced kill (`kill -9`), power cut | Nothing can run, so the **next start** closes what was left, before trading |
-| Computer asleep at session end | Closes as soon as it wakes; signals received late are not traded |
-| US holiday / half day | No session / ends at 12:55 New York, while the market is open |
-
-Trading does not start until the broker confirms the account is flat, so a restart in the middle of a session
-also closes that session's positions. If the bot still cannot close something, it logs `STILL OPEN at the broker`:
-check for working orders, then close it by hand.
-
-An order whose outcome is unknown (timeout, dropped connection) is sent again only if the broker can confirm that
-no order is still working; otherwise it could fill twice and reverse the position.
-
-Each trading day gets its **own log file** under `logs/`, named
-`session_<YYYY-MM-DD>_<HH-MM-SS>.log` where the `HH-MM-SS` suffix is the
-**process start time**. Overnight idle messages between two sessions land in
-the *upcoming* day's file.
-
-- One 4-day uninterrupted run → 4 log files (same start-time suffix).
-- Ctrl-C and restart on the same day → that day gets **2 separate files**,
-  one for each process run, with their respective start-time suffixes.
-
-| Variable | Default | Description |
-|---|---|---|
-| `TRADER_SESSION_START_TIME` | `09:30` | Local time at which a new trading day resumes |
-| `TRADER_SESSION_END_TIME`   | `15:55` | Local time at which positions are flattened and the daily summary is logged |
-| `TRADER_SESSION_TIMEZONE`   | `America/New_York` | Timezone for the times above |
-| `TRADER_RUN_DAYS`           | `0` | `0` = run indefinitely; `1` = exit after first EOD (legacy single-day behaviour); `N` = exit after N EODs |
-
-#### Entry and exit times
-
-Each signal publishes how it is traded in its backtest: an entry window and an exit time (for example gold
-opens 09:30–09:50 and exits at 13:25 New York). The stream does not enforce them, so the bot does: it trades a
-symbol only inside the entry window (end excluded), then holds, and closes it at the exit time, retrying every
-minute until it is flat. The times are read from the QuantumSignals catalog at each session start and logged as
-`[windows]`. If they cannot be read, the last known ones apply; without any, the bot trades the whole session as
-if this were off, and tries to read them again every minute.
-
-An entry window can be shorter than `TRADER_EXECUTION_INTERVAL_MINUTES`; the bot then takes at most one decision in
-it, and a STABLE signal counts as that decision. Exit times need `TRADER_CLOSE_ON_EXIT=true`.
-
-Weekends and US market holidays are skipped automatically, and half days end
-early (turn this off with `TRADER_US_MARKET_CALENDAR=false`). One-off closures
-are not detected.
-
----
-
-## Strategy (`momentum`)
-
-The bot consumes minute-level signals from QuantumSignals and places orders
-through the configured broker. On **Alpaca**, futures signal symbols are mapped to
-correlated ETFs (see [Supported Symbols](#supported-symbols)). Each broker maps QS
-symbols via the shared catalog in `qs_trader_symbols`.
-
-Incrementally builds a sized position on a fixed time grid (`TRADER_EXECUTION_INTERVAL_MINUTES`, default 5 min).
-
-- **When it trades:** at most **one execution per symbol per interval**, gated on the signal's own timestamp (not wall-clock arrival time).
-- **Order size:** each UP/DOWN slice is sized so daily notional ≈ `TRADER_DAILY_START_CAPITAL / n_active_symbols` (e.g. $100k across ES + NQ → ~$50k per symbol per day). Use `TRADER_SYMBOL_CAPITAL` for weighted allocation (e.g. `ES:60000,NQ:40000`).
-- **Broker reconciliation:** every tick re-reads the broker position and plans close-then-open legs, so failed orders, partial fills, or manual trades self-heal on the next interval.
-- **Fractional shares:** enabled on Alpaca (fractional longs; whole-share shorts with a reserve for sub-share intent). Whole-share brokers round each slice to whole shares.
-
----
-
-## Supported Symbols
-
-Set `TRADER_ALLOWED_SYMBOLS` using **any equivalent name** for an instrument —
-futures ticker (`GC`), full QS name (`Gold`), or ETF (`GLD`). All forms map to
-the same product and route to the broker (see startup **Symbol routing** log).
-
-Catalog instruments include ES/NQ (→ SPY/QQQ on Alpaca), YM (→ DIA), RTY (→ IWM),
-CL (→ USO), GC (→ GLD), SI (→ SLV), NG (→ UNG), and AAPL. See
-`qs_trader_symbols.INSTRUMENTS` for the full alias list.
-
-Alpaca supports **equities and ETFs only** — futures names are mapped to correlated
-ETFs. Ironbeam trades the CME Group futures themselves, in the size you
-name in `TRADER_ALLOWED_SYMBOLS` (`MES` trades micros, `ES` full size; the most-traded contract month is
-resolved daily; see `ironbeam_symbol_map()`). See
-[docs/brokers.md](docs/brokers.md).
-
----
-
-## Paper Trading vs Live Trading
-
-The bot has **two layers** of safety, applied in this order:
-
-1. **`TRADER_BROKER`** — choose an installed broker. `simulated` (the default)
-   needs no broker credentials and places no real orders — use it first to
-   verify signal streaming and strategy logic locally. Any other value (e.g.
-   `alpaca`) trades for real.
-2. **Paper vs live account** — broker-specific switch for real (but fake-money)
-   vs real-money execution.
-
-### Alpaca (`TRADER_BROKER=alpaca`)
-
-| `ALPACA_PAPER` | Result |
-|---|---|
-| `true` | Real orders to Alpaca **paper** account |
-| `false` | Real orders to Alpaca **live** account — **real money** |
-
-### Ironbeam (`TRADER_BROKER=ironbeam`)
-
-REST API v3, CME Group futures (the size named in `TRADER_ALLOWED_SYMBOLS`) in **whole contracts**, long
-and short. There is no fractional trading, so no dust positions.
-
-**Credentials.** Set `IRONBEAM_API_KEY`, `IRONBEAM_USERNAME` (the trader id, e.g.
-`DEMO…`) and `IRONBEAM_PASSWORD`. Leave `IRONBEAM_ACCOUNT_ID` empty unless the
-login sees several accounts (startup then lists them). `IRONBEAM_BASE_URL`
-defaults to `https://api.ironbeamapi.com`; set it only if the onboarding material
-names another host.
-
-**Demo vs live.** Live and simulated accounts are separate Ironbeam deployments
-with separate keys: the key decides which one you trade, not a flag here (the
-startup banner prints `LIVE (IRONBEAM)` for any real broker; the
-`Connected to Ironbeam … account=` line shows which account it is).
-
-**First check (read-only, places no orders):**
-
-```bash
-uv run python scripts/smoke_ironbeam.py
-```
-
-It logs in and prints the contract chosen for each allowed symbol, quotes,
-balances and positions.
-
-**Running without Docker.** `IRONBEAM_*` settings are read from the environment,
-not from `.env` by the app, so pass the file to uv (Docker Compose already does):
+Then start the bot, passing your settings file:
 
 ```bash
 uv run --env-file .env live-trader
 ```
 
-**Contract month.** For each product the broker takes, among listed contracts
-more than `IRONBEAM_ROLL_DAYS` from expiry, the one with the most open interest
-(so silver trades December, not a thin November delivery month), cached per day.
-While the account holds a contract, that one is traded until flat.
+Use `--env-file .env`. Without it, the bot still reads its own `TRADER_*` settings from `.env`, but the
+broker settings (`ALPACA_*`, `IRONBEAM_*`, `SIM_*`) are read only from the environment, so they would be
+missing.
 
-**Sizing.** Every order is at least one contract (≈ $35k for one MES, ≈ $350k
-for one ES or GC, ≈ $200k for one SI at late-2026 prices), whatever `TRADER_DAILY_START_CAPITAL`
-says. Repeated signals in one direction add a contract per interval per symbol,
-and each contract ties up margin. On a small account use a long interval
-(`TRADER_EXECUTION_INTERVAL_MINUTES=30`–`60`) and few symbols.
-The contract size is the one you name in `TRADER_ALLOWED_SYMBOLS`: `MES`,
-`MNQ`, `MYM`, `M2K`, `MCL`, `MGC` or `SIL` trade micros; `ES`, `NQ`, `YM`,
-`RTY`, `CL`, `GC`, `SI` and any other name (`SPY`, `S&P500`, `Gold`, …) trade
-full-size contracts, 10× larger (5× for silver), which only suit large
-accounts. Natural gas has no micro here. An empty list trades every symbol full size. Naming both
-sizes of one product (`ES,MES`) stops the bot at startup.
+One setting can also be given on the command line:
 
-**Delayed prices.** Without a market-data subscription, the demo account's
-quotes can be about 10 minutes old (seen on our demo account in November
-2026). The prices the bot logs for its orders then differ from the fills, and
-the unrealized PnL Ironbeam reports while positions are open can be off. Realized
-PnL comes from the fills and is right.
+```bash
+uv run --env-file .env live-trader --execution-interval 10   # overrides TRADER_EXECUTION_INTERVAL_MINUTES
+```
 
-**Order type.** Orders are market orders by default. With
-`IRONBEAM_USE_MARKET_ORDERS=false` they are limit orders at the last price; one
-not filled within `IRONBEAM_FILL_TIMEOUT_S` (10 s) stays working, so unfilled
-orders can add up between signals until the next close cancels them.
-`IRONBEAM_HTTP_TIMEOUT_S` (15 s) limits each request; placing an order always
+## Brokers
+
+Choose the broker with `TRADER_BROKER`. Start with the simulated broker, then a paper or demo account, and
+move to a live account only once the results look right.
+
+| `TRADER_BROKER` | Trades | Orders go to |
+|---|---|---|
+| `simulated` (default) | Anything, at made-up prices | Nowhere: no broker connection |
+| `alpaca` | US stocks and ETFs | Your Alpaca paper or live account |
+| `ironbeam` | CME Group futures | Your Ironbeam demo or live account |
+
+At startup the log shows `DRY-RUN (simulated)` for the simulated broker and `LIVE (<BROKER>)` for any other
+broker. `LIVE` only means that orders go to a broker account; whether that account uses real money depends on
+the account (see below).
+
+**The bot treats the whole account as its own.** When it closes positions (at the end of the day, at an exit
+time, or when it stops), it cancels all working orders and closes all positions in the account, including
+ones you opened by hand. Use a separate account for manual trading, and never run two bots on one account.
+
+### Simulated
+
+No credentials and no orders. Prices start from fixed values and move randomly by `SIM_PRICE_JITTER` (0.1% by
+default), so profits and losses are not meaningful. Use it to check that signals arrive and that the bot
+behaves as you expect.
+
+### Alpaca
+
+```env
+TRADER_BROKER=alpaca
+ALPACA_API_KEY=your_alpaca_api_key
+ALPACA_SECRET_KEY=your_alpaca_secret_key
+ALPACA_PAPER=true
+```
+
+- `ALPACA_PAPER=true` (the default) trades your paper account. `false` trades your live account with real
+  money. Paper and live accounts have different API keys.
+- Alpaca trades stocks and ETFs only, so futures signals are traded through a related ETF: for example the
+  S&P 500 signal (`ES`) trades `SPY`. See [Symbols](#symbols).
+- Buys can be fractional shares. Alpaca does not allow fractional short positions, so short positions are
+  kept in whole shares and the remainder is carried over to the next order.
+- Orders are market orders. With `ALPACA_USE_MARKET_ORDERS=false` they are limit orders at the last price.
+
+### Ironbeam
+
+```env
+TRADER_BROKER=ironbeam
+IRONBEAM_API_KEY=your_ironbeam_api_key
+IRONBEAM_USERNAME=your_trader_id
+IRONBEAM_PASSWORD=your_password
+IRONBEAM_BASE_URL=https://api.ironbeamapi.com
+TRADER_ALLOWED_SYMBOLS=MES,MNQ
+```
+
+**Demo and live accounts.** Ironbeam runs demo and live trading as separate environments, each with its own
+API keys and host. The key decides which account you trade; there is no paper switch in the bot. Set
+`IRONBEAM_BASE_URL` to the host Ironbeam gave you for your key (the default is
+`https://api.ironbeamapi.com`). The startup line `Connected to Ironbeam … account=` shows which account is
+used. If your login can see several accounts, set `IRONBEAM_ACCOUNT_ID`; otherwise leave it empty.
+
+**Check the connection first.** This script logs in and prints the contract chosen for each symbol, quotes,
+balances and positions. It places no orders:
+
+```bash
+uv run --env-file .env python scripts/smoke_ironbeam.py
+```
+
+**Contract size.** The bot trades whole contracts, long and short. The size is the one you name in
+`TRADER_ALLOWED_SYMBOLS`:
+
+| You write | Contract traded | Value of a 1-point move |
+|---|---|---|
+| `MES`, `MNQ`, `MYM`, `M2K` | Micro equity index futures | $5, $2, $0.50, $5 |
+| `MCL`, `MGC`, `SIL` | Micro crude oil, gold, silver | $100, $10, $1,000 |
+| `ES`, `NQ`, `YM`, `RTY` | Full-size equity index futures | $50, $20, $5, $50 |
+| `CL`, `GC`, `SI`, `NG` | Full-size crude oil, gold, silver, natural gas | $1,000, $100, $5,000, $10,000 |
+
+- Any other name for an instrument (`SPY`, `S&P500`, `Gold`) trades the full-size contract.
+- Natural gas has no micro contract. An empty `TRADER_ALLOWED_SYMBOLS` trades every instrument at full size.
+- Naming both sizes of one instrument (for example `ES,MES`) stops the bot at startup.
+
+**Order size and margin.** Every order is at least one contract, whatever `TRADER_DAILY_START_CAPITAL` says.
+One contract is worth the price times the point value above (one MES at 6,800 points is about $34,000; one ES
+about $340,000). Repeated signals in the same direction add one contract per interval, and each contract uses
+margin. On a small account, use micro contracts, few symbols and a long interval
+(`TRADER_EXECUTION_INTERVAL_MINUTES=30` to `60`).
+
+**Contract month.** Each day the bot picks, for each instrument, the listed contract month with the most open
+interest among those more than `IRONBEAM_ROLL_DAYS` (5) days from expiry. While the account holds a contract,
+the bot keeps trading that contract until the position is closed.
+
+**Orders.** Orders are market orders. With `IRONBEAM_USE_MARKET_ORDERS=false` they are limit orders at the last
+price; a limit order not filled within `IRONBEAM_FILL_TIMEOUT_S` (10 s) stays working until the next close
+cancels it. Each request times out after `IRONBEAM_HTTP_TIMEOUT_S` (15 s), except placing an order, which
 waits at least 35 s for Ironbeam's answer.
 
-**The whole account.** The bot treats the account as its own: at every close it
-cancels **all** working orders, including stops you placed by hand, and closes
-every position, including ones it did not open. Use a separate account for
-manual trading.
+**Delayed prices.** Without a market-data subscription, quotes on a demo account can be about 10 minutes old.
+The prices in the bot's log then differ from the fill prices, and the open profit and loss reported by
+Ironbeam can be wrong. Realized profit and loss comes from the fills and is correct.
 
-**Order checks.** Ironbeam can reject an order without saying why, so the broker
-logs read-only checks (set `IRONBEAM_DIAGNOSTICS=false` to turn them off; they
-add about 1.5 s before an order and never block one). Search the log for:
+**Order checks.** Ironbeam can reject an order without giving a reason. To help find the cause, the bot logs
+read-only checks around each order (about 1.5 s per order; they never block an order). Turn them off with
+`IRONBEAM_DIAGNOSTICS=false`. Search the log for:
 
 | Log text | Shows |
 |---|---|
-| `CHECK` (startup) | account trading state, margin room, held contracts, working orders, expiry, thin books |
-| `PRE-ORDER` | position, order book, margin before and after, and the expected outcome |
-| `ORDER RESULT` | accepted or rejected, whether the expectation held, and the causes that fit |
-| `AFTER REJECTION` | account state, all three margin tiers and the contract's session state |
+| `CHECK` (at startup) | Account trading state, margin available, held contracts, working orders, expiry, thin order books |
+| `PRE-ORDER` | Position, order book, margin before and after, and the expected outcome |
+| `ORDER RESULT` | Accepted or rejected, whether the expectation held, and the likely causes |
+| `AFTER REJECTION` | Account state, all margin levels and the contract's trading session state |
 
-The expectation uses a rule inferred from demo rejections, not a documented one:
-maintenance margin after the order must stay under the start-of-day cash. It is
-an estimate: on 2026-11-25 an order it expected to be rejected was accepted.
-Nothing stops an order on the strength of it.
+The expected outcome is an estimate based on observed rejections, not a documented Ironbeam rule, and it can
+be wrong. It never stops an order.
 
-### Recommended progression
+## Symbols
+
+Set `TRADER_ALLOWED_SYMBOLS` to the instruments you want to trade, separated by commas. Each instrument has
+several names, and any of them works: `ES`, `SPY` and `S&P500` all select the S&P 500 signal. Leave it empty
+to trade every instrument below.
+
+| Instrument | Names you can use | Alpaca trades | Ironbeam trades |
+|---|---|---|---|
+| S&P 500 | `ES`, `S&P500`, `SPY`, `MES` | SPY | ES, or MES |
+| Nasdaq 100 | `NQ`, `Nasdaq100`, `QQQ`, `MNQ` | QQQ | NQ, or MNQ |
+| Dow Jones 30 | `YM`, `Dow30`, `Dow Jones`, `DIA`, `MYM` | DIA | YM, or MYM |
+| Russell 2000 | `RTY`, `Russell2000`, `Russell 2000`, `IWM`, `M2K` | IWM | RTY, or M2K |
+| Crude oil | `CL`, `Crude Oil`, `USO`, `MCL` | USO | CL, or MCL |
+| Gold | `GC`, `Gold`, `GLD`, `MGC` | GLD | GC, or MGC |
+| Silver | `SI`, `Silver`, `SLV`, `SIL` | SLV | SI, or SIL |
+| Natural gas | `NG`, `Natural Gas`, `Gas`, `UNG` | UNG | NG |
+| Apple | `AAPL` | AAPL | Not available |
+
+On Ironbeam, the name you write decides the contract size: `MES` trades the micro contract, any other name for
+the S&P 500 trades `ES` (see [Contract size](#ironbeam)). The ETFs Alpaca trades follow the futures closely but
+not exactly. At startup the log lists how each name is
+routed (`Symbol routing`).
+
+Your QuantumSignals subscription must include a signal for each instrument; at startup the bot warns about
+instruments you have no subscription for.
+
+## The momentum strategy
+
+`momentum` is the only strategy today (`TRADER_STRATEGY=momentum`).
+
+- **Timing.** The bot trades each instrument at most once per `TRADER_EXECUTION_INTERVAL_MINUTES` (5 by
+  default), measured on the signals' own timestamps.
+- **Direction.** An "up" signal buys one slice, a "down" signal sells one slice, and "stable" holds. Several
+  signals in one direction build a larger position; signals in the other direction reduce it and can reverse
+  it.
+- **Slice size.** The capital for an instrument is spread over the day's intervals. With the default 5-minute
+  interval there are 78 intervals in a 6.5-hour day, so each slice is worth about 1/78 of the instrument's
+  capital.
+- **Capital per instrument.** `TRADER_DAILY_START_CAPITAL` is split equally between the allowed instruments.
+  To set amounts per instrument, use `TRADER_SYMBOL_CAPITAL`.
+- **Broker as reference.** Before every order the bot reads the position from the broker, so a failed order, a
+  partial fill or a manual trade is corrected at the next interval.
+
+### Capital per instrument
 
 ```env
-# 1. Verify signals + strategy logic (no broker needed)
-TRADER_BROKER=simulated
+# Equal split: 100,000 / 2 = 50,000 each
+TRADER_ALLOWED_SYMBOLS=ES,NQ
+TRADER_DAILY_START_CAPITAL=100000
 
-# 2. Paper trade with real broker fills
-TRADER_BROKER=alpaca
-ALPACA_PAPER=true
-
-# 3. Live trading — only after paper results look correct
-TRADER_BROKER=alpaca
-ALPACA_PAPER=false
-
-# Ironbeam: run smoke_ironbeam.py, then the bot on a demo key, before a live key
-TRADER_BROKER=ironbeam
+# Chosen amounts: 60,000 for ES and 40,000 for NQ
+TRADER_ALLOWED_SYMBOLS=ES,NQ
+TRADER_SYMBOL_CAPITAL=ES:60000,NQ:40000
 ```
+
+Instruments not listed in `TRADER_SYMBOL_CAPITAL` share what is left of `TRADER_DAILY_START_CAPITAL` equally.
+For example, with `TRADER_DAILY_START_CAPITAL=150000`, `TRADER_ALLOWED_SYMBOLS=RTY,YM,ES` and
+`TRADER_SYMBOL_CAPITAL=RTY:100000`, RTY gets 100,000 and YM and ES get 25,000 each.
+
+The bot warns at startup when an instrument in `TRADER_SYMBOL_CAPITAL` is not in `TRADER_ALLOWED_SYMBOLS` (its
+amount is ignored), or when the listed amounts add up to more than `TRADER_DAILY_START_CAPITAL` (the
+instruments not listed then get nothing).
+
+## The trading day
+
+By default the bot runs until you stop it. Each weekday it trades from `TRADER_SESSION_START_TIME` (09:30) to
+`TRADER_SESSION_END_TIME` (15:55), New York time. At the end of the day it closes all positions, logs a daily
+summary and waits for the next trading day. When you stop the bot, it logs a summary of the whole run. Set
+`TRADER_RUN_DAYS` to stop automatically after a number of days.
+
+Weekends and US market holidays are skipped. On half days the session ends at 12:55 New York, while the
+market is still open. Turn this off with `TRADER_US_MARKET_CALENDAR=false`. Unscheduled market closures are not
+detected.
+
+### Entry and exit times
+
+Each signal publishes when it should be traded: an entry window and an exit time (for example, a gold signal
+may enter between 09:30 and 09:50 and exit at 13:25 New York). The bot trades an instrument only inside its
+entry window, then holds the position, and closes it at the exit time. It reads these times from QuantumSignals
+at the start of each day and logs them with the prefix `[windows]`. If it cannot read them, it uses the last
+known times; if it has none, it trades the whole session and keeps trying to read them every minute.
+
+An entry window can be shorter than the interval; the bot then trades at most once in it. Closing at the exit
+time requires `TRADER_CLOSE_ON_EXIT=true`. Turn this feature off with `TRADER_FOLLOW_SIGNAL_WINDOWS=false`.
+
+### Ending every day flat
+
+With `TRADER_CLOSE_ON_EXIT=true` (the default):
+
+| Event | What the bot does |
+|---|---|
+| End of the trading day | Cancels working orders, closes all positions and checks with the broker. If something is still open, it tries again every minute for 10 minutes, then every 15 minutes until the next day |
+| Ctrl-C, `docker compose stop`, `kill`, terminal closed, crash, signal stream lost | Closes all positions, then exits. A second Ctrl-C does not interrupt the closing; five more force the bot to quit |
+| Forced stop (`kill -9`) or power cut | Nothing can run, so the next start closes what was left before trading |
+| Computer asleep at the end of the day | Closes as soon as it wakes. Signals received late are not traded |
+
+Trading does not start until the broker confirms the account is flat, so restarting during the day also closes
+that day's positions. If the bot cannot close a position, it logs `STILL OPEN at the broker`: check for working
+orders and close the position by hand.
+
+If the outcome of an order is unknown (for example after a timeout), the bot sends it again only if the broker
+confirms no order is still working. Otherwise the order could fill twice and reverse the position.
+
+## Logs
+
+The bot writes one log file per trading day to the `logs/` folder:
+
+```
+logs/session_<trading day>_<time the bot started>.log
+```
+
+For example, a bot started on Thursday at 09:00 and left running writes `session_2026-05-14_09-00-00.log`,
+then `session_2026-05-15_09-00-00.log`, then `session_2026-05-18_09-00-00.log` for Monday. Restarting the bot
+on the same day starts a second file for that day, such as `session_2026-05-18_14-30-15.log`. Messages logged
+overnight go into the next trading day's file.
+
+By default the bot prints the account (value, positions, profit and loss) after each trade. Set
+`TRADER_ACCOUNT_INFO_INTERVAL_MINUTES` to print it every N minutes instead.
+
+## Configuration reference
+
+All settings are environment variables, normally set in `.env`. A value left empty or not set uses the
+default.
+
+### QuantumSignals and broker
+
+| Variable | Default | Description |
+|---|---|---|
+| `QUANTUMSIGNALS_API_KEY` | (required) | Your QuantumSignals API key. Required with every broker |
+| `TRADER_BROKER` | `simulated` | `simulated`, `alpaca`, `ironbeam`, or any other installed broker |
+| `TRADER_STRATEGY` | `momentum` | Trading strategy. `momentum` is the only one today |
+| `TRADER_ALLOWED_SYMBOLS` | (all) | Instruments to trade, comma-separated; see [Symbols](#symbols). Empty trades every instrument |
+
+### Sizing and timing
+
+| Variable | Default | Description |
+|---|---|---|
+| `TRADER_DAILY_START_CAPITAL` | `1000000` | Capital per day, split equally between instruments to size orders. It is not read from the account; set it to the amount you want the bot to use |
+| `TRADER_SYMBOL_CAPITAL` | (empty) | Capital per instrument, for example `ES:60000,NQ:40000`. Any instrument name works |
+| `TRADER_EXECUTION_INTERVAL_MINUTES` | `5` | Minutes between two trades of the same instrument |
+
+### Trading day
+
+| Variable | Default | Description |
+|---|---|---|
+| `TRADER_SESSION_START_TIME` | `09:30` | Time trading starts each day (24-hour, `HH:MM`) |
+| `TRADER_SESSION_END_TIME` | `15:55` | Time all positions are closed and the daily summary is logged |
+| `TRADER_SESSION_TIMEZONE` | `America/New_York` | Time zone of the two times above |
+| `TRADER_RUN_DAYS` | `0` | `0` runs until stopped; `N` stops after N trading days |
+| `TRADER_US_MARKET_CALENDAR` | `true` | Skip US market holidays and end early on half days |
+| `TRADER_FOLLOW_SIGNAL_WINDOWS` | `true` | Trade only inside each signal's entry window and close at its exit time |
+
+### Closing positions
+
+| Variable | Default | Description |
+|---|---|---|
+| `TRADER_CLOSE_ON_EXIT` | `true` | Close all positions at the end of each day, at exit times and when the bot stops |
+| `TRADER_CLOSE_ON_START` | same as `TRADER_CLOSE_ON_EXIT` | Close positions left by an earlier run before trading |
+
+### Other
+
+| Variable | Default | Description |
+|---|---|---|
+| `TRADER_ACCOUNT_INFO_INTERVAL_MINUTES` | `0` | `0` prints the account after each trade; `N` prints it every N minutes |
+| `TRADER_MAX_STREAM_RETRIES` | `5` | Reconnection attempts when the signal stream fails, before the bot stops |
+| `TRADER_SIGNAL_QUEUE_MAXSIZE` | `0` | Maximum number of signals waiting to be processed; `0` means no limit |
+
+### Simulated broker
+
+| Variable | Default | Description |
+|---|---|---|
+| `SIM_PRICE_JITTER` | `0.001` | Random price movement as a fraction of the price; `0` keeps prices fixed |
+
+### Alpaca
+
+| Variable | Default | Description |
+|---|---|---|
+| `ALPACA_API_KEY` | (required) | Alpaca API key |
+| `ALPACA_SECRET_KEY` | (required) | Alpaca secret key |
+| `ALPACA_PAPER` | `true` | `true` trades the paper account; `false` the live account (real money) |
+| `ALPACA_USE_MARKET_ORDERS` | `true` | `false` sends limit orders at the last price |
+
+### Ironbeam
+
+| Variable | Default | Description |
+|---|---|---|
+| `IRONBEAM_API_KEY` | (required) | Ironbeam API key |
+| `IRONBEAM_USERNAME` | (empty) | Your trader ID |
+| `IRONBEAM_PASSWORD` | (empty) | Your password (needed for some key types) |
+| `IRONBEAM_ACCOUNT_ID` | (empty) | Account to trade; needed only if your login sees several accounts |
+| `IRONBEAM_BASE_URL` | `https://api.ironbeamapi.com` | API host for your key's environment (demo or live) |
+| `IRONBEAM_ROLL_DAYS` | `5` | Skip contract months this many days or fewer from expiry |
+| `IRONBEAM_USE_MARKET_ORDERS` | `true` | `false` sends limit orders at the last price |
+| `IRONBEAM_FILL_TIMEOUT_S` | `10` | Seconds to wait for a limit order to fill; an unfilled order stays working |
+| `IRONBEAM_HTTP_TIMEOUT_S` | `15` | Timeout of each request, in seconds |
+| `IRONBEAM_DIAGNOSTICS` | `true` | Log read-only account and margin checks around each order |
+
+## Further documentation
+
+- [docs/architecture.md](docs/architecture.md): how the code is organized, how orders are sized and placed,
+  and how to run the tests.
+- [docs/brokers.md](docs/brokers.md): the broker plugin system and how to add a broker.
+- [docs/quantumsignals-client.md](docs/quantumsignals-client.md): using the QuantumSignals Python client
+  directly.
+- [scripts/README.md](scripts/README.md): manual test scripts.
