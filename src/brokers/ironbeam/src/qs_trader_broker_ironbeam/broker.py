@@ -9,7 +9,7 @@ from typing import Any, Callable, Optional
 import requests
 from loguru import logger
 
-from qs_trader_broker_core.base import BrokerBase, OrderResult
+from qs_trader_broker_core.base import BrokerBase, InstrumentKind, OrderResult
 from qs_trader_symbols import canonicalize, ironbeam_root_exchanges, ironbeam_symbol_map
 
 from .diagnostics import Diagnostics, OrderCheck
@@ -354,6 +354,11 @@ class IronbeamBroker(BrokerBase):
         if held is not None:
             return held
         return self._front_month(root)
+
+    def instrument_kind(self, qs_symbol: str) -> Optional[InstrumentKind]:
+        # Ironbeam trades futures only. Read from the symbol map, not resolve_contract,
+        # which looks the front month up over the network.
+        return "future" if qs_symbol in self._symbol_map else None
 
     def _front_month(self, root: str) -> Optional[IronbeamContract]:
         today = datetime.fromtimestamp(self._clock()).date()

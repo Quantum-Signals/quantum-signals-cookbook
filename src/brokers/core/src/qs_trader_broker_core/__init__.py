@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from .base import (
     BrokerBase,
+    InstrumentKind,
     OrderResult,
     normalize_position_side,
 )
@@ -18,6 +19,7 @@ from .simulated import SimContract, SimulatedBroker
 
 __all__ = [
     "BrokerBase",
+    "InstrumentKind",
     "OrderResult",
     "normalize_position_side",
     "SimContract",

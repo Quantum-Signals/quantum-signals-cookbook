@@ -23,3 +23,5 @@ sync.sh
 # OpenSpec (development workflow, not needed by users)
 openspec/
 .cursor/
+.env.*
+!.env.example

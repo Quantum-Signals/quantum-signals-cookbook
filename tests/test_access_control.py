@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 from qs_trader_broker_core import SimulatedBroker, SimulatedSettings
 from quantumsignals.client.models import SignalMetadata, Subscription
 
-from trader.access_control import qs_entitlement_warnings, target_canonical_symbols
+from trader.access_control import etf_proxy_warnings, qs_entitlement_warnings, target_canonical_symbols
 from trader.config import Settings
 
 
@@ -95,3 +95,23 @@ def test_simulated_broker_no_startup_warnings():
     broker = SimulatedBroker(SimulatedSettings())
     broker.connect()
     assert broker.startup_entitlement_warnings(["ES", "NQ"]) == []
+
+
+FUT = {"secType": "FUT", "exchange": "NYMEX", "currency": "USD"}
+
+
+def test_etf_broker_warns_on_ng_only():
+    broker = SimulatedBroker(SimulatedSettings())  # maps NG → UNG, like Alpaca
+    warnings = etf_proxy_warnings(broker, ["ES", "CL", "NG"])
+    assert len(warnings) == 1
+    assert warnings[0].startswith("NG is traded through UNG")
+
+
+def test_futures_broker_does_not_warn_on_ng():
+    broker = SimulatedBroker(SimulatedSettings(), symbol_map={"NG": {"symbol": "NG", **FUT}})
+    assert etf_proxy_warnings(broker, ["NG"]) == []
+
+
+def test_no_warning_when_ng_is_not_traded():
+    broker = SimulatedBroker(SimulatedSettings())
+    assert etf_proxy_warnings(broker, ["ES", "AAPL", "TSLA"]) == []
