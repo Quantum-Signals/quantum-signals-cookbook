@@ -100,9 +100,9 @@ class Settings(BaseSettings):
     follow_signal_windows: bool = True
     daily_start_capital: float = 1_000_000.0
     # Per-symbol capital allocation. Format: ``"RTY:1000000,YM:500000"``.
-    # If set, overrides equal-split of ``daily_start_capital``. Symbols not
-    # listed here but present in ``allowed_symbols`` get
-    # ``daily_start_capital / n_symbols`` as fallback.
+    # Listed symbols get exactly the amount given. The rest of
+    # ``daily_start_capital`` is split equally among the symbols in
+    # ``allowed_symbols`` that are not listed (0 if nothing is left).
     symbol_capital: Annotated[dict[str, float], NoDecode] = {}
     signal_queue_maxsize: int = 0  # 0 = unlimited (Queue default)
     execution_interval_minutes: int = 5

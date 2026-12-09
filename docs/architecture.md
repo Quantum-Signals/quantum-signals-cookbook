@@ -1,8 +1,8 @@
-# Live Trader — Developer Documentation
+# Developer Documentation
 
-Technical guide for engineers inheriting this codebase: system architecture, module map, trading algorithms (position sizing, execution logic), and local development.
+Technical guide to the code: system architecture, module map, trading algorithms (position sizing and order execution), and local development.
 
-**Operator quick start (Docker, env vars, deployment):** see [README.md](README.md).
+**Setup, configuration and running the bot:** see the [README](../README.md).
 
 **QuantumSignals API client only:** see [quantumsignals-client.md](quantumsignals-client.md).
 
@@ -28,21 +28,22 @@ A long-running Python process that:
 
 1. Streams minute-level ML signals from QuantumSignals (SSE)
 2. Applies the `momentum` strategy (pluggable via `app._STRATEGIES`)
-3. Places orders through the selected broker (`TRADER_BROKER`: `simulated` by default, or a real broker like Alpaca)
-4. Flattens positions at session end and logs daily / run summaries
+3. Places orders through the selected broker (`TRADER_BROKER`: `simulated` by default, `alpaca`, `ironbeam`, or any installed broker plugin)
+4. Follows each signal's published entry window and exit time
+5. Flattens positions at session end and logs daily and run summaries
 
 ### Document map
 
 | File | Audience |
 |------|----------|
-| [README.md](README.md) | Deploy and configure via Docker / `.env` |
+| [README.md](../README.md) | Set up, configure and run the bot |
 | [architecture.md](architecture.md) (this file) | Code structure and trading logic |
 | [brokers.md](brokers.md) | Broker plugin architecture; add your own broker |
 | [quantumsignals-client.md](quantumsignals-client.md) | `quantumsignals-client` API usage |
 
 ### Tech stack
 
-Python 3.12+, `uv` (workspace), `loguru`, `python-dotenv`, `pydantic-settings`, `quantumsignals-client` (≥ 0.9.0), `alpaca-py`, `pytest`. (Broker SDKs live in their broker packages.)
+Python 3.12+, `uv` (workspace), `loguru`, `pydantic-settings`, `quantumsignals-client` (0.9.0 or later), `pytest`. Broker SDKs (`alpaca-py`, `requests`) are dependencies of their broker packages.
 
 ---
 
@@ -69,7 +70,7 @@ flowchart TB
     subgraph loop ["Main thread — intraday loop"]
         Drain["Drain queue → handle_signal"]
         Tick["strategy.tick (1 s)"]
-        Report["report_once (300 s)"]
+        Report["report_once (after each trade, or every N min)"]
         EOD["EOD flatten → DAY SUMMARY"]
         Drain --> Tick --> Report --> EOD
     end
@@ -80,7 +81,7 @@ flowchart TB
 
 ### Initialization (`app.main`)
 
-Order of operations in [`src/trader/app.py`](src/trader/app.py):
+Order of operations in [`src/trader/app.py`](../src/trader/app.py):
 
 | Step | Action |
 |------|--------|
@@ -88,25 +89,28 @@ Order of operations in [`src/trader/app.py`](src/trader/app.py):
 | 2 | `load_settings()` — `.env` + env vars + optional `--execution-interval` |
 | 3 | `create_broker(settings)` → `broker.connect()` |
 | 4 | `_log_signal_catalog()` — QS signal catalog + subscriptions (best-effort) |
-| 5 | Instantiate strategy from `app._STRATEGIES` |
-| 6 | `strategy.sync_positions()` — broker → strategy state |
-| 7 | Start daemon thread `stream_signals_thread()` |
-| 8 | Enter multi-day supervisor loop |
+| 5 | `run_startup_access_checks()` — symbol routing, QS subscriptions and broker tradability warnings |
+| 6 | Instantiate strategy from `app._STRATEGIES` |
+| 7 | `PositionCloser.close_leftovers()` if `TRADER_CLOSE_ON_START` — close positions left by an earlier run |
+| 8 | `strategy.sync_positions()` — broker → strategy state |
+| 9 | Start daemon thread `stream_signals_thread()` |
+| 10 | Enter multi-day supervisor loop |
 
 ### Intraday event loop
 
-`_run_trading_day()` polls roughly every 50ms:
+`_run_trading_day()` polls roughly every 50 ms:
 
 | Cadence | Call | Purpose |
 |---------|------|---------|
 | Continuous | Drain `signal_queue` → `strategy.handle_signal()` | React to QS signals |
 | 1 s | `strategy.tick()` | Optional time-driven hooks (default no-op) |
-| 300 s | `report_once(broker, perf)` | Account NLV, positions, bot PnL |
+| After each trade, or every `TRADER_ACCOUNT_INFO_INTERVAL_MINUTES` | `report_once(broker, perf, ctx)` | Account NLV, positions, bot PnL |
+| Every minute | Signal window exits | Close instruments whose published exit time has passed |
 | Session end | `datetime >= TRADER_SESSION_END_TIME` | Exit loop → EOD flatten |
 
 ### Threading model
 
-**Critical:** [`streaming.py`](src/trader/streaming.py) runs QS I/O in a daemon thread and only enqueues signal objects. The **main thread** executes all broker / strategy calls — a broker SDK may require thread affinity (bound to the event loop of the thread that connected it).
+**Important:** [`streaming.py`](../src/trader/streaming.py) runs QS I/O in a daemon thread and only enqueues signal objects. The **main thread** executes all broker / strategy calls — a broker SDK may require thread affinity (bound to the event loop of the thread that connected it).
 
 ```
 QS stream thread  →  signal_queue  →  main thread (strategy + broker)
@@ -140,7 +144,7 @@ When `TRADER_RUN_DAYS=0` (default), the process runs until Ctrl-C:
 | Event | Behavior |
 |-------|----------|
 | Invalid QS API key | Stream sets `stop_event`, process exits |
-| Transient QS errors | Backoff, max 5 retries (`Settings.max_stream_retries`) |
+| Transient QS errors | Exponential backoff, at most `TRADER_MAX_STREAM_RETRIES` (5) retries, then stop |
 | Ctrl-C, SIGTERM, SIGHUP | Flatten if `TRADER_CLOSE_ON_EXIT`, day summary, RUN SUMMARY |
 | Unexpected exception | Flatten, log the traceback, exit non-zero |
 | SIGKILL, power cut | Nothing; the next start flattens (`TRADER_CLOSE_ON_START`) |
@@ -153,17 +157,20 @@ When `TRADER_RUN_DAYS=0` (default), the process runs until Ctrl-C:
 ### Tree
 
 ```
-live-trader/                # uv workspace root (the app)
+./                          # uv workspace root (the app, package name live-trader)
 ├── main.py                 # → trader.app:main
-├── docs/architecture.md    # This file
-├── README.md               # Operator quick start
+├── README.md               # Setup and configuration
+├── docs/                   # This file, brokers.md, quantumsignals-client.md
 ├── pyproject.toml          # app deps + [tool.uv.workspace]
 ├── .env.example
 ├── Dockerfile / docker-compose.yml
 ├── src/trader/             # the app package
 │   ├── app.py              # Orchestration, session supervisor, EOD
+│   ├── closing.py          # PositionCloser (closing until flat), StopGuard
 │   ├── config.py           # app Settings (orchestration), multipliers
 │   ├── access_control.py   # startup QS + broker entitlement checks
+│   ├── signal_windows.py   # published entry windows and exit times
+│   ├── market_calendar.py  # US market holidays and half days
 │   ├── models.py           # Signal enum, PerformanceTracker
 │   ├── streaming.py        # QS SSE → queue
 │   ├── reporting.py        # report_once snapshots
@@ -176,8 +183,8 @@ live-trader/                # uv workspace root (the app)
 │   │   └── tests/          #   package's own tests (SimulatedBroker)
 │   ├── alpaca/             # qs-trader-broker-alpaca (deps: alpaca-py)
 │   └── ironbeam/           # qs-trader-broker-ironbeam (REST v3 via requests)
-├── tests/                  # app-level tests (config, strategies, models, access control)
-└── scripts/                # QS smoke test, multiday sim
+├── tests/                  # app-level tests
+└── scripts/                # manual smoke tests (see scripts/README.md)
 ```
 
 ### Layer responsibilities
@@ -188,6 +195,7 @@ live-trader/                # uv workspace root (the app)
 | Orchestration | `app.py` | `main`, `_run_trading_day`, `_sleep_until` |
 | Closing | `closing.py` | `PositionCloser`, `StopGuard` |
 | Config | `config.py` | `Settings`, `load_settings` |
+| Schedule | `signal_windows.py`, `market_calendar.py` | `SignalWindows`, `is_holiday`, `early_close` |
 | Access | `access_control.py` | `run_startup_access_checks` |
 | Symbols | `src/symbols/` (`qs_trader_symbols`) | `canonicalize`, `parse_allowed_symbols`, broker map helpers |
 | Ingestion | `streaming.py` | `stream_signals_thread` |
@@ -200,7 +208,7 @@ live-trader/                # uv workspace root (the app)
 Brokers are plugins: separate uv workspace packages under `src/brokers/`, each
 owning its SDK and registered via a `qs_trader_brokers` entry point that
 `create_broker` discovers at runtime. Full architecture, the `BrokerBase`
-interface, and a "create your own broker" walkthrough live in
+interface, and a step-by-step guide to adding a broker are in
 **[brokers.md](brokers.md)**.
 
 Broker-specific quirks worth knowing here:
@@ -225,6 +233,7 @@ Register new strategies in `app._STRATEGIES`.
 | Script | Purpose |
 |--------|---------|
 | `scripts/smoke_qs_connection.py` | Validate API key; print signal stream |
+| `scripts/smoke_ironbeam.py` | Read-only Ironbeam login, contract, quote and account check |
 | `scripts/smoke_multiday_supervisor.py` | Offline multi-day supervisor (stubbed QS, sim clock) |
 
 ---
@@ -235,7 +244,7 @@ Register new strategies in `app._STRATEGIES`.
 
 QuantumSignals emits objects consumed by `handle_signal(signal)`.
 
-**Direction** (aligned with [`models.Signal`](src/trader/models.py)):
+**Direction** (aligned with [`models.Signal`](../src/trader/models.py)):
 
 | Value | Enum | Meaning |
 |-------|------|---------|
@@ -247,12 +256,17 @@ QuantumSignals emits objects consumed by `handle_signal(signal)`.
 
 **Symbol mapping** (QS signal → tradable instrument):
 
-| QS `signal.symbol` | Alpaca (ETF) |
-|--------------------|--------------|
-| ES, S&P500 | SPY |
-| NQ, Nasdaq100 | QQQ |
-| SPY | SPY |
-| QQQ | QQQ |
+| Canonical key | Aliases | Alpaca (ETF) | Ironbeam root (full / micro) |
+|---------------|---------|--------------|------------------------------|
+| `ES` | `S&P500`, `SPY`, `MES` | SPY | ES / MES |
+| `NQ` | `Nasdaq100`, `QQQ`, `MNQ` | QQQ | NQ / MNQ |
+| `YM` | `Dow30`, `Dow Jones`, `DIA`, `MYM` | DIA | YM / MYM |
+| `RTY` | `Russell2000`, `Russell 2000`, `IWM`, `M2K` | IWM | RTY / M2K |
+| `CL` | `Crude Oil`, `USO`, `MCL` | USO | CL / MCL |
+| `GC` | `Gold`, `GLD`, `MGC` | GLD | GC / MGC |
+| `SI` | `Silver`, `SLV`, `SIL` | SLV | SI / SIL |
+| `NG` | `Natural Gas`, `Gas`, `UNG` | UNG | NG / none |
+| `AAPL` | | AAPL | none |
 
 Defined in `qs_trader_symbols`. Each broker builds its tradable map from that catalog (see [brokers.md § Symbol maps](brokers.md#symbol-maps)).
 
@@ -268,7 +282,7 @@ Default strategy (`TRADER_STRATEGY=momentum`). Implements incremental position b
 
 #### Position sizing formula
 
-From `_compute_order_qty()` in [`momentum.py`](src/trader/strategy/momentum.py):
+From `_compute_order_qty()` in [`momentum.py`](../src/trader/strategy/momentum.py):
 
 ```
 TRADING_MINUTES_PER_DAY = 390                    # 6.5h US equity session
@@ -312,7 +326,7 @@ TRADER_SYMBOL_CAPITAL=RTY:100000
 | RTY | $100,000 | explicit |
 | YM | $25,000 | ($150k - $100k) ÷ 2 |
 | ES | $25,000 | ($150k - $100k) ÷ 2 |
-| **Total** | $150,000 | ✓ matches `TRADER_DAILY_START_CAPITAL` |
+| **Total** | $150,000 | equals `TRADER_DAILY_START_CAPITAL` |
 
 **Startup warnings:**
 
@@ -325,7 +339,7 @@ The strategy logs warnings if:
 | Broker | `use_fractional` (`BrokerBase.supports_fractional`) | Order qty |
 |--------|------------------|-----------|
 | Alpaca, Simulated | `true` | `round(raw, 4)` shares |
-| non-fractional brokers | `false` | `max(1, round(raw))` whole shares |
+| Ironbeam and other whole-unit brokers | `false` | `max(1, round(raw))` whole shares or contracts |
 
 Doubling `TRADER_EXECUTION_INTERVAL_MINUTES` halves `executions_per_day` and **doubles** `qty_per_slice`, keeping approximate daily notional stable.
 
@@ -451,23 +465,24 @@ Realized PnL is tracked in `PerformanceTracker` (`record_close()` on strategy cl
 
 ## 5. Configuration & extensibility
 
-Full operator reference (env vars, strategies, symbols, paper vs live): [README.md](README.md).
+Full reference of settings, brokers and symbols: [README.md § Configuration reference](../README.md#configuration-reference).
 
 ### Environment variables (algorithm impact)
 
 | Variable | Effect |
 |----------|--------|
 | `TRADER_STRATEGY` | Strategy name (`momentum`) |
-| `TRADER_DAILY_START_CAPITAL` | Per-symbol daily notional budget for order sizing (used when `TRADER_SYMBOL_CAPITAL` not set) |
+| `TRADER_DAILY_START_CAPITAL` | Daily notional budget, split across symbols for order sizing (default 1,000,000) |
 | `TRADER_SYMBOL_CAPITAL` | Per-symbol capital allocation (e.g. `ES:60000,NQ:40000`); overrides equal split |
 | `TRADER_EXECUTION_INTERVAL_MINUTES` | Execution gate (one trade per symbol per interval) |
 | `TRADER_ALLOWED_SYMBOLS` | Filters QS symbols (any alias: `ES`, `SPY`, `S&P500`) |
 | `TRADER_BROKER` | Selects the broker (`simulated` = no real orders, the default); drives fractional vs whole-share sizing |
 | `ALPACA_PAPER` | Paper vs live account when `TRADER_BROKER=alpaca` |
+| `TRADER_FOLLOW_SIGNAL_WINDOWS` | Gates entries to each signal's published window and closes at its exit time |
 
 ### Paper vs live (summary)
 
-Two layers: `TRADER_BROKER` (`simulated` vs a real broker like `alpaca`) → the broker's own paper/live switch (e.g. `ALPACA_PAPER`). See [README.md § Paper Trading vs Live Trading](README.md#paper-trading-vs-live-trading).
+Two layers: `TRADER_BROKER` (`simulated`, which places no orders, or a broker such as `alpaca`), then the account the broker trades: `ALPACA_PAPER` on Alpaca, the API key and host on Ironbeam. See [README.md § Brokers](../README.md#brokers).
 
 ### Symbol maps & code-only settings
 
@@ -486,18 +501,7 @@ for EOD-flatten PnL.
 
 ### Adding a broker
 
-See **[brokers.md § Create your own broker](brokers.md#create-your-own-broker)**.
-
-### Settings not loaded from environment
-
-Present on `Settings` but **not** read in `load_settings()` today:
-
-| Field | Default | Notes |
-|-------|---------|-------|
-| `max_stream_retries` | 5 | QS stream reconnect cap |
-| `use_market_orders` | true | Broker behavior |
-
-Requires code change to tune via `.env`.
+See **[brokers.md § Adding a broker](brokers.md#adding-a-broker)**.
 
 ---
 
@@ -509,14 +513,15 @@ Requires code change to tune via `.env`.
 uv sync
 cp .env.example .env   # set QUANTUMSIGNALS_API_KEY at minimum
 
-# Safest: simulated broker (the default)
-TRADER_BROKER=simulated uv run live-trader
+# Pass the file with --env-file: TRADER_* settings are also read from .env by the
+# app, but broker settings (ALPACA_*, IRONBEAM_*, SIM_*) only from the environment.
+uv run --env-file .env live-trader
 
 # CLI override
-uv run live-trader --execution-interval 10
+uv run --env-file .env live-trader --execution-interval 10
 ```
 
-See [README.md](README.md) for Alpaca paper trading and Docker.
+See the [README](../README.md) for broker setup and Docker.
 
 ### Automated tests
 
@@ -528,6 +533,7 @@ uv run pytest -v
 | File | Covers |
 |------|--------|
 | `tests/test_models.py` | `PerformanceTracker` |
+| `tests/test_reporting.py` | Account panel and daily summary |
 | `tests/test_access_control.py` | Startup QS entitlement checks |
 | `src/brokers/core/tests/test_simulated_broker.py` | `SimulatedBroker` (co-located with the core broker package) |
 | `tests/test_signal_windows.py` | Published entry and exit times |
@@ -537,12 +543,13 @@ uv run pytest -v
 | `src/symbols/tests/test_catalog.py` | QS symbol catalog |
 | `src/brokers/ironbeam/tests/test_ironbeam_broker.py` | `IronbeamBroker` against a fake Ironbeam REST session |
 
-No live broker or QS API in CI-style unit tests.
+The tests use no live broker and no QuantumSignals API.
 
 ### Manual smoke tests
 
 ```bash
 uv run python scripts/smoke_qs_connection.py
+uv run python scripts/smoke_ironbeam.py
 uv run python scripts/smoke_multiday_supervisor.py --days 3
 ```
 
@@ -560,7 +567,7 @@ uv run python scripts/smoke_multiday_supervisor.py --days 3
 | QS symbol formats | Futures roots (`ES`/`NQ`), full names (`S&P500`/`Nasdaq100`), ETF tickers (`SPY`/`QQQ`), and other catalog aliases |
 | Interval gate | Momentum uses signal timestamp, not arrival time — sub-second QS timestamps are floored |
 | Broker drift | Momentum re-reads broker every execution; strategy cache is advisory only |
-| Holidays | Not detected — bot wakes; often empty day |
+| Holidays | US market holidays and half days are built in (`market_calendar.py`); one-off closures are not detected |
 | Alpaca fractional shorts | Momentum reserve + close/open legs; do not remove without regression tests |
 | Alpaca hung HTTP | Default timeouts in `AlpacaBroker` |
 | Broker thread affinity | Never call broker from QS thread |
@@ -570,7 +577,6 @@ uv run python scripts/smoke_multiday_supervisor.py --days 3
 
 ### Recommended enhancements
 
-- Expose `max_stream_retries` via env
 - Health metric (last signal timestamp / stream alive)
 - Structured metrics (Prometheus, CloudWatch)
 
