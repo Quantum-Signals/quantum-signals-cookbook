@@ -926,3 +926,11 @@ def test_startup_survives_a_failed_lookup(api):
     broker = _broker(api, diagnostics=True)
     _failing(api, "_get_reference_securityDefinitions", requests.ReadTimeout("slow"))
     assert any("ES" in w for w in broker.startup_entitlement_warnings(["ES"]))
+
+
+def test_instrument_kind_is_future_without_a_lookup(api):
+    broker = IronbeamBroker(_settings(), session=api)  # not connected: any lookup would fail
+    assert broker.instrument_kind("NG") == "future"
+    assert broker.instrument_kind("ES") == "future"
+    assert broker.instrument_kind("MES") == "future"
+    assert broker.instrument_kind("AAPL") is None

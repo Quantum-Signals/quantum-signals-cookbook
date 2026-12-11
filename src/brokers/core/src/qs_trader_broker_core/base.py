@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Optional
+from typing import Literal, Optional
+
+#: How a broker trades a signal: the futures contract itself, or an exchange-traded
+#: share (an ETF such as UNG for NG, or a stock). Only this difference changes the
+#: ETF-proxy rules; full size, E-mini and micro futures are all ``"future"``.
+InstrumentKind = Literal["future", "etf"]
 
 
 @dataclass
@@ -102,6 +107,17 @@ class BrokerBase(ABC):
             symbol not in its map.
 
         Implementations may cache resolved contracts.
+        """
+        ...
+
+    @abstractmethod
+    def instrument_kind(self, qs_symbol: str) -> Optional[InstrumentKind]:
+        """Say whether this broker trades *qs_symbol* as a ``"future"`` or an ``"etf"``.
+
+        Returns ``None`` when the symbol is not tradable here. The core reads this,
+        never a broker name, to apply the ETF-proxy rules (e.g. warn when NG can only
+        be traded through UNG). Answer from the broker's own symbol map: no network
+        call, since the app may ask before connecting and for every signal.
         """
         ...
 
