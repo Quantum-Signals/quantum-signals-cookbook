@@ -20,6 +20,7 @@ You can add your own broker without changing the bot itself; see [docs/brokers.m
 - [Requirements](#requirements)
 - [Quick start with Docker](#quick-start-with-docker)
 - [Running without Docker](#running-without-docker)
+- [Deployment](#deployment)
 - [Brokers](#brokers)
 - [Symbols](#symbols)
 - [The momentum strategy](#the-momentum-strategy)
@@ -50,42 +51,50 @@ You can add your own broker without changing the bot itself; see [docs/brokers.m
 
 ## Quick start with Docker
 
-**1. Create your settings file.** Copy the example and set your QuantumSignals API key:
+Each bot trades one broker account and runs as its own Docker Compose service: `simulated`, `alpaca` or
+`ironbeam`. All settings are environment variables. Set them in a `.env` file, or in your shell environment,
+for example by running Compose under a secrets manager such as Infisical. The commands below assume `.env`;
+with a secrets manager, run them under its wrapper.
+
+**1. Provide the settings.** Copy the example and set your QuantumSignals API key:
 
 ```bash
 cp .env.example .env
 ```
 
-The example starts with the simulated broker, so no order reaches a real account. The minimum is:
+The minimum is:
 
 ```env
 QUANTUMSIGNALS_API_KEY=your_qs_api_key_here
-TRADER_BROKER=simulated
 TRADER_ALLOWED_SYMBOLS=ES,NQ
 ```
 
+Under Docker Compose you don't set `TRADER_BROKER`: the service you start chooses the broker.
+
 `.env` holds your keys. It is listed in `.gitignore`; never commit it.
 
-**2. Start the bot:**
+**2. Start a bot**, with the simulated broker first, so no order reaches a real account:
 
 ```bash
-docker compose up
+docker compose --profile simulated up
 ```
 
-The bot runs in the foreground and prints its log. Add `-d` to run it in the background.
+The bot runs in the foreground and prints its log. Add `-d` to run it in the background. For Alpaca or
+Ironbeam, set that broker's variables (see [Brokers](#brokers)) and use `--profile alpaca` or
+`--profile ironbeam`. To run several bots, see [Deployment](#deployment).
 
 **3. Follow the log** (when running in the background):
 
 ```bash
-docker compose logs -f
+docker compose logs -f simulated
 ```
 
-The same log is also written to the `logs/` folder; see [Logs](#logs).
+The same log is also written to `logs/simulated/`; see [Logs](#logs).
 
 **4. Stop the bot:**
 
 ```bash
-docker compose stop
+docker compose stop simulated
 ```
 
 When the bot stops, it cancels its working orders and closes **every position in the account**, including
@@ -116,9 +125,65 @@ One setting can also be given on the command line:
 uv run --env-file .env live-trader --execution-interval 10   # overrides TRADER_EXECUTION_INTERVAL_MINUTES
 ```
 
+## Deployment
+
+Run every bot from one checkout of `master` on the server. Each bot is a service in `docker-compose.yml`
+that writes its own log folder:
+
+| Bot | Broker variables | Logs |
+|---|---|---|
+| `alpaca` | `ALPACA_*` | `logs/alpaca/` |
+| `ironbeam` | `IRONBEAM_*` | `logs/ironbeam/` |
+| `simulated` | `SIM_*` (no broker, no real orders) | `logs/simulated/` |
+
+All bots share `QUANTUMSIGNALS_API_KEY` and every `TRADER_*` setting. Each service sets its own
+`TRADER_BROKER`, so that variable is ignored. A bot receives only the variables listed in
+`docker-compose.yml`; an unset one falls back to the bot's default.
+
+**First setup**
+
+1. Clone the repository and stay on `master`.
+2. Set the variables from `.env.example`, plus `COMPOSE_PROFILES=alpaca,ironbeam` for the bots to run.
+3. Start them:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+**Day to day**
+
+| Task | Command |
+|---|---|
+| Update after a merge or a settings change | `git pull`, then `docker compose up -d --build` |
+| Follow one bot | `docker compose logs -f ironbeam` |
+| Stop one bot (closes its positions) | `docker compose stop ironbeam` |
+| Stop all bots | `docker compose stop` |
+| See what runs | `docker compose ps` |
+
+**Rules**
+
+- **One bot per broker account.** Each bot closes everything on its account, so two bots must never share
+  one.
+- **Stop with `docker compose stop`**, which gives a bot 3 minutes to close its positions. `docker kill`
+  closes nothing.
+- A crash or reboot restarts the bots (`restart: unless-stopped`); on start, each closes what an earlier run
+  left open.
+- Use `TRADER_RUN_DAYS=0` (run every day). With `TRADER_RUN_DAYS=1` the bot exits after a day and the
+  restart policy starts it again.
+- A changed setting takes effect on the next `docker compose up -d`.
+- A new setting in the code reaches the bots only once it is added to `docker-compose.yml`.
+
+**Adding a broker** takes a service in `docker-compose.yml`, copied from `ironbeam` with the broker's name
+and its own variables.
+
+**Moving from the single `trader` service** (one-time, before pulling this version): stop the old bot with
+`docker compose stop`, so it closes its positions and two bots never trade one account, then
+`docker compose down`. Keep the settings in `.env` (add `COMPOSE_PROFILES=alpaca`), `git pull` and start as
+above. Old logs stay in `logs/`; new ones go to `logs/alpaca/`.
+
 ## Brokers
 
-Choose the broker with `TRADER_BROKER`. Start with the simulated broker, then a paper or demo account, and
+Choose the broker with `TRADER_BROKER`, or under Docker Compose by starting that broker's service (for example `--profile ironbeam`). Start with the simulated broker, then a paper or demo account, and
 move to a live account only once the results look right.
 
 | `TRADER_BROKER` | Trades | Orders go to |
@@ -334,7 +399,7 @@ confirms no order is still working. Otherwise the order could fill twice and rev
 
 ## Logs
 
-The bot writes one log file per trading day to the `logs/` folder:
+The bot writes one log file per trading day to the `logs/` folder. Under Docker Compose each bot has its own folder: `logs/alpaca/`, `logs/ironbeam/` or `logs/simulated/`.
 
 ```
 logs/session_<trading day>_<time the bot started>.log
@@ -350,15 +415,16 @@ By default the bot prints the account (value, positions, profit and loss) after 
 
 ## Configuration reference
 
-All settings are environment variables, normally set in `.env`. A value left empty or not set uses the
-default.
+All settings are environment variables, set in `.env` or in the environment (for example from a secrets
+manager). A value left empty or not set uses the default. Under Docker Compose, a bot receives only the
+variables listed in `docker-compose.yml`.
 
 ### QuantumSignals and broker
 
 | Variable | Default | Description |
 |---|---|---|
 | `QUANTUMSIGNALS_API_KEY` | (required) | Your QuantumSignals API key. Required with every broker |
-| `TRADER_BROKER` | `simulated` | `simulated`, `alpaca`, `ironbeam`, or any other installed broker |
+| `TRADER_BROKER` | `simulated` | `simulated`, `alpaca`, `ironbeam`, or any other installed broker. Under Docker Compose, set by each service |
 | `TRADER_STRATEGY` | `momentum` | Trading strategy. `momentum` is the only one today |
 | `TRADER_ALLOWED_SYMBOLS` | (all) | Instruments to trade, comma-separated; see [Symbols](#symbols). Empty trades every instrument |
 

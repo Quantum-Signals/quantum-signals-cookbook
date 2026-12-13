@@ -5,8 +5,8 @@ suite (`tests/`).
 
 | Script | What it does | Needs |
 |---|---|---|
-| `smoke_qs_connection.py` | Validates your API key, prints the signal catalog and streams live signals. Places no orders | `QUANTUMSIGNALS_API_KEY` in `.env` |
-| `smoke_ironbeam.py` | Logs in to Ironbeam, picks the account, chooses the contract month for each allowed symbol, and prints quotes, balances and positions. Places no orders | `IRONBEAM_*` and `TRADER_ALLOWED_SYMBOLS` in `.env` |
+| `smoke_qs_connection.py` | Validates your API key, prints the signal catalog and streams live signals. Places no orders | `QUANTUMSIGNALS_API_KEY` in the environment or `.env` |
+| `smoke_ironbeam.py` | Logs in to Ironbeam, picks the account, chooses the contract month for each allowed symbol, and prints quotes, balances and positions. Places no orders | `IRONBEAM_*` and `TRADER_ALLOWED_SYMBOLS` in the environment or `.env` |
 | `smoke_multiday_supervisor.py` | Runs the bot's multi-day loop offline, with a fast clock and fake signals, to check day changes and log files | Nothing: no API key or network |
 
 ## Running

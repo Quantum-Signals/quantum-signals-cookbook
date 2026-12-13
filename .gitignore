@@ -11,6 +11,8 @@ wheels/
 
 # Secrets
 .env
+.env.*
+!.env.example
 .envrc
 
 # Logs
@@ -23,5 +25,3 @@ sync.sh
 # OpenSpec (development workflow, not needed by users)
 openspec/
 .cursor/
-.env.*
-!.env.example
