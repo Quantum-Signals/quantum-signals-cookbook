@@ -66,3 +66,14 @@ class TestSimulatedBroker:
         assert "net_liquidation" in summary
         assert "buying_power" in summary
         assert summary["net_liquidation"] == 100_000.0
+
+
+def test_instrument_kind_follows_the_simulated_map():
+    broker = SimulatedBroker()
+    assert broker.instrument_kind("ES") == "etf"  # ES → SPY
+    assert broker.instrument_kind("NG") == "etf"  # NG → UNG, like Alpaca
+    assert broker.instrument_kind("UNKNOWN") == "future"  # auto-created as FUT
+    futures = SimulatedBroker(
+        symbol_map={"ES": {"symbol": "ES", "secType": "FUT", "exchange": "CME", "currency": "USD"}}
+    )
+    assert futures.instrument_kind("ES") == "future"

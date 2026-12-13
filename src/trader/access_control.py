@@ -24,6 +24,7 @@ from qs_trader_symbols import (
     trading_targets,
 )
 from trader.config import Settings
+from trader.etf_rules import rule_for
 
 
 def _broker_target_label(broker: BrokerBase, qs_symbol: str) -> str:
@@ -158,6 +159,16 @@ def qs_entitlement_warnings(settings: Settings, targets: list[str]) -> list[str]
     return warnings
 
 
+def etf_proxy_warnings(broker: BrokerBase, targets: Iterable[str]) -> list[str]:
+    """Warn for each target this broker trades through an ETF with a ``warn`` rule."""
+    warnings: list[str] = []
+    for key in targets:
+        etf, rule = rule_for(broker, key)
+        if rule.action == "warn":
+            warnings.append(f"{key} is traded through {etf} on this broker, not the future: {rule.reason}")
+    return warnings
+
+
 def run_startup_access_checks(settings: Settings, broker: BrokerBase) -> None:
     """Log entitlement warnings for QS and the connected broker (startup only)."""
     allowed = parse_allowed_symbols(settings.allowed_symbols)
@@ -180,8 +191,9 @@ def run_startup_access_checks(settings: Settings, broker: BrokerBase) -> None:
     qs_targets = [t for t in targets if canonicalize(t) is not None]
     qs_warnings = qs_entitlement_warnings(settings, qs_targets)
     broker_warnings = broker.startup_entitlement_warnings(targets)
+    etf_warnings = etf_proxy_warnings(broker, targets)
 
-    if not qs_warnings and not broker_warnings:
+    if not qs_warnings and not broker_warnings and not etf_warnings:
         logger.info("Access control: no entitlement issues detected")
         return
 
@@ -189,3 +201,5 @@ def run_startup_access_checks(settings: Settings, broker: BrokerBase) -> None:
         logger.warning(f"[access/QS] {msg}")
     for msg in broker_warnings:
         logger.warning(f"[access/broker] {msg}")
+    for msg in etf_warnings:
+        logger.warning(f"[access/etf] {msg}")

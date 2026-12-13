@@ -3,13 +3,15 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 
 from loguru import logger
 from requests.exceptions import ReadTimeout, ConnectionError
 from urllib3.exceptions import ProtocolError
 from trader.config import Settings
+from trader.etf_rules import rule_for
+from trader.market_calendar import NEW_YORK
 from qs_trader_broker_core.base import BrokerBase, normalize_position_side
 from qs_trader_symbols import (
     canonicalize,
@@ -198,6 +200,7 @@ class MomentumStrategy(StrategyBase):
         self._use_fractional = broker.supports_fractional
 
         self._allowed = parse_allowed_symbols(settings.allowed_symbols)
+        self._mismatch_logged: set[tuple[str, date]] = set()
 
         active_symbols = trading_targets(self._allowed)
         n_symbols = max(len(active_symbols), 1)
@@ -356,6 +359,9 @@ class MomentumStrategy(StrategyBase):
         ):
             return
 
+        if self._etf_mismatch_day(canon, signal_ts):
+            return
+
         elapsed = signal_ts - self._last_exec_time.get(canon, 0.0)
         if elapsed < self._interval_s:
             remaining = self._interval_s - elapsed
@@ -371,6 +377,21 @@ class MomentumStrategy(StrategyBase):
             return
 
         self._execute(canon, sym, sig, signal_ts)
+
+    def _etf_mismatch_day(self, canon: str, signal_ts: float) -> bool:
+        """Whether this broker trades *canon* through an ETF holding another contract month that day."""
+        etf, rule = rule_for(self.broker, canon)
+        # Roll schedules follow the US exchange calendar, so the day is a New York date.
+        day = datetime.fromtimestamp(signal_ts, NEW_YORK).date()
+        if not rule.mismatch_on(day):
+            return False
+        if (canon, day) not in self._mismatch_logged:
+            self._mismatch_logged.add((canon, day))
+            logger.info(
+                f"  -> {canon}: {etf} already holds the next contract month on {day}, "
+                "the signal does not yet — no trades today"
+            )
+        return True
 
     # ------------------------------------------------------------------
     # Execution — reconcile the broker position to the target

@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 from loguru import logger
 
-from qs_trader_broker_core.base import BrokerBase, OrderResult, normalize_position_side
+from qs_trader_broker_core.base import BrokerBase, InstrumentKind, OrderResult, normalize_position_side
 from qs_trader_symbols import aliases_for_canonical, alpaca_symbol_map
 
 from .settings import AlpacaSettings
@@ -181,6 +181,10 @@ class AlpacaBroker(BrokerBase):
 
         logger.debug(f"[Alpaca] Resolved '{qs_symbol}' → '{entry}'")
         return entry
+
+    def instrument_kind(self, qs_symbol: str) -> Optional[InstrumentKind]:
+        # Alpaca trades shares only: every tradable signal goes through an ETF or stock.
+        return "etf" if self.resolve_contract(qs_symbol) is not None else None
 
     # ------------------------------------------------------------------
     # Market data

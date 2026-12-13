@@ -9,7 +9,7 @@ from loguru import logger
 
 from qs_trader_symbols import simulated_symbol_map
 
-from .base import BrokerBase, OrderResult
+from .base import BrokerBase, InstrumentKind, OrderResult
 from .settings import SimulatedSettings
 
 
@@ -88,6 +88,14 @@ class SimulatedBroker(BrokerBase):
             exchange=spec["exchange"],
             currency=spec["currency"],
         )
+
+    def instrument_kind(self, qs_symbol: str) -> Optional[InstrumentKind]:
+        # Follows the simulated map: a FUT spec is a future, an STK spec (ES → SPY)
+        # an ETF. Unmapped symbols are auto-created as futures by resolve_contract.
+        spec = self._symbol_map.get(qs_symbol)
+        if spec is None or spec["secType"] == "FUT":
+            return "future"
+        return "etf"
 
     def get_last_price(self, contract: SimContract) -> Optional[float]:
         base = self._prices.get(contract.symbol)

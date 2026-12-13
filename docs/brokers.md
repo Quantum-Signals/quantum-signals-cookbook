@@ -1,22 +1,25 @@
-# Brokers — plugin architecture
+# Broker plugins
 
-How the trader talks to brokers, and how to add your own. The app core knows
+How the bot talks to brokers, and how to add your own. The bot's core knows
 nothing about specific brokers: each broker is a **separate package** that
-registers itself via an entry point and is discovered at runtime.
+registers itself through a Python entry point and is discovered at runtime.
+
+For setting up the included brokers (credentials, accounts, symbols), see the
+[README](../README.md#brokers).
 
 ## Packages
 
 Brokers live in their own uv workspace packages under `src/brokers/`, each
-owning its broker SDK:
+owning its broker SDK. The symbol catalog they share is a separate package:
 
 | Package | Module | Provides | SDK dep |
 |---------|--------|----------|---------|
-| `qs-trader-symbols` | `qs_trader_symbols` | QS symbol catalog, alias normalization, broker map helpers | — |
-| `qs-trader-broker-core` | `qs_trader_broker_core` | `BrokerBase`, `OrderResult`, `SimulatedBroker` | — |
+| `qs-trader-symbols` (in `src/symbols/`) | `qs_trader_symbols` | QS symbol catalog, alias normalization, broker map helpers | none |
+| `qs-trader-broker-core` | `qs_trader_broker_core` | `BrokerBase`, `OrderResult`, `SimulatedBroker` (`SIM_*`) | none |
 | `qs-trader-broker-alpaca` | `qs_trader_broker_alpaca` | `AlpacaBroker`, `AlpacaSettings` (`ALPACA_*`) | `alpaca-py` |
 | `qs-trader-broker-ironbeam` | `qs_trader_broker_ironbeam` | `IronbeamBroker`, `IronbeamSettings` (`IRONBEAM_*`) | `requests` |
 
-## Ironbeam: futures in whole contracts
+## Example: whole-contract futures (Ironbeam)
 
 `IronbeamBroker` trades CME Group futures (the size named in `TRADER_ALLOWED_SYMBOLS`: `MES` trades the `MES` contract
 month, e.g. `XCME:MES.Z26`, and `ES` the full-size `ES`) in whole contracts, long
@@ -25,7 +28,7 @@ slice to at least one contract: no reserve and no dust. Notional is
 `qty × price × contract multiplier` (MES = $5 per point), with the multiplier
 taken from `contract_multipliers` keyed by the position symbol (the futures root).
 
-## Discovery & selection
+## Discovery and selection
 
 Brokers are **discovered via entry points**, not a hardcoded list. Each package
 registers under the `qs_trader_brokers` group in its own `pyproject.toml`:
@@ -52,10 +55,10 @@ selectable via `TRADER_BROKER=<name>` with **no core change** — an external
 a `ValueError` listing the installed brokers. (Reinstall — `uv sync` — after
 editing entry points so the metadata is rewritten.)
 
-## Dependency graph (a DAG — no import cycle)
+## Dependency graph
 
-Broker packages depend on `qs-trader-broker-core` (and transitively
-`qs-trader-symbols`), **never on the app**. Each broker owns and self-loads its
+The graph has no cycles: broker packages depend on `qs-trader-broker-core` (and,
+through it, `qs-trader-symbols`), **never on the app**. Each broker owns and self-loads its
 own configuration from namespaced env vars via `pydantic-settings`, so
 `create_broker()` constructs it with no arguments and the app passes it no
 config. The app's `Settings` only decides *which* broker to run
@@ -84,6 +87,11 @@ contracts and `None` conventions):
 | `cancel_working_orders() -> bool` | Optional. Cancel all working orders; `True` only if the broker confirms none is left. Without it, a close with an unknown outcome is never resent |
 | `get_account_summary() -> dict` | NLV, PnL, buying power |
 | `get_open_positions()` / `get_positions_for_sync() -> list[dict]` | Positions (the latter with signed qty) |
+| `startup_entitlement_warnings(symbols) -> list[str]` | Optional. Warnings logged once at startup, e.g. symbols the account cannot trade |
+
+Declare capabilities as class attributes rather than letting the app check a
+broker's name. Today there is one: `supports_fractional` (default `False`),
+which decides between fractional and whole-unit order sizes.
 
 `contract` is opaque — whatever the broker needs (a ticker string, a
 broker-native contract object, a dataclass). The strategy layer never inspects
@@ -109,7 +117,7 @@ constructor override for tests; the app never passes one, so the broker's own
 default is used at runtime. (Contract multipliers for EOD PnL are broker-neutral
 and stay in the app's `config.py`.)
 
-## Create your own broker
+## Adding a broker
 
 A broker is its own package (in-tree under `src/brokers/`, or external):
 
@@ -117,8 +125,8 @@ A broker is its own package (in-tree under `src/brokers/`, or external):
    `qs-trader-symbols`. In-tree, add a directory under `src/brokers/`; the
    workspace glob picks it up.
 2. **Define settings** — a `pydantic-settings` `BaseSettings` with a namespaced
-   `env_prefix` (e.g. `MYBROKER_`). Do **not** import `trader` — that keeps the
-   package graph a DAG.
+   `env_prefix` (e.g. `MYBROKER_`). Do **not** import `trader`, so the package
+   graph keeps no cycles.
 3. **Subclass `BrokerBase`** — implement the abstract methods and build
    `DEFAULT_SYMBOL_MAP` from `qs_trader_symbols` (or a custom map). Make
    `__init__(self, settings=None)` self-load its settings
@@ -132,3 +140,6 @@ A broker is its own package (in-tree under `src/brokers/`, or external):
 5. **`uv sync`** to write the entry-point metadata, then select it with
    `TRADER_BROKER=myname` and configure it via `MYBROKER_*` env vars. No change
    to `create_broker` is needed.
+6. **Add tests** next to the package (`src/brokers/<name>/tests/`), using a fake
+   HTTP session or SDK client so they run without a broker account. See
+   `src/brokers/ironbeam/tests/` for an example.

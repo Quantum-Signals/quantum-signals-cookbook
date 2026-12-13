@@ -838,3 +838,41 @@ class TestFuturesPnlMultiplier:
         strategy, _, perf = TestMomentumStrategy()._make_strategy()
         strategy._settle("ES", 6790.0, 2.0, 6800.0, -1.0, multiplier=5.0)
         assert perf.gross_pnl == pytest.approx(-10.0 * 2.0 * 5.0)
+
+
+class TestEtfMismatchDays:
+    """USO did not follow crude oil futures on 2026-10-08..14."""
+
+    CL_FUTURE = {"CL": {"symbol": "CL", "secType": "FUT", "exchange": "NYMEX", "currency": "USD"}}
+
+    def _strategy(self, symbol_map=None):
+        broker = SimulatedBroker(SimulatedSettings(price_jitter=0.0), symbol_map=symbol_map)
+        broker.connect()
+        return MomentumStrategy(broker, PerformanceTracker(), _make_settings()), broker
+
+    def test_etf_broker_skips_cl_on_mismatch_days(self):
+        strategy, broker = self._strategy()  # CL → USO
+        for ts in ("2026-10-08T14:00:00Z", "2026-10-14T19:00:00Z"):  # first and last day
+            strategy.handle_signal(FakeSignal(symbol="CL", signal=Signal.UP, signal_time_utc=ts))
+        assert broker.get_open_positions() == []
+
+    def test_etf_broker_trades_cl_after_the_window(self):
+        strategy, broker = self._strategy()
+        strategy.handle_signal(FakeSignal(symbol="CL", signal=Signal.UP, signal_time_utc="2026-10-15T14:00:00Z"))
+        assert [p["symbol"] for p in broker.get_open_positions()] == ["USO"]
+
+    def test_etf_broker_still_trades_other_symbols(self):
+        strategy, broker = self._strategy()
+        strategy.handle_signal(FakeSignal(symbol="ES", signal=Signal.UP, signal_time_utc="2026-10-10T14:00:00Z"))
+        assert [p["symbol"] for p in broker.get_open_positions()] == ["SPY"]
+
+    def test_futures_broker_trades_cl_on_mismatch_days(self):
+        strategy, broker = self._strategy(symbol_map=self.CL_FUTURE)
+        strategy.handle_signal(FakeSignal(symbol="CL", signal=Signal.UP, signal_time_utc="2026-10-10T14:00:00Z"))
+        assert [p["symbol"] for p in broker.get_open_positions()] == ["CL"]
+
+    def test_day_is_a_new_york_date(self):
+        strategy, broker = self._strategy()
+        # 2026-10-15 02:00 UTC is still 2026-10-14 in New York: a mismatch day.
+        strategy.handle_signal(FakeSignal(symbol="CL", signal=Signal.UP, signal_time_utc="2026-10-15T02:00:00Z"))
+        assert broker.get_open_positions() == []
