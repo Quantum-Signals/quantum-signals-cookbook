@@ -25,3 +25,6 @@ sync.sh
 # OpenSpec (development workflow, not needed by users)
 openspec/
 .cursor/
+
+# macOS
+.DS_Store

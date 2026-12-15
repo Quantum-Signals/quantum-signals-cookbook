@@ -15,7 +15,7 @@ from loguru import logger
 from qs_trader_broker_core import BrokerBase, OrderResult
 from qs_trader_symbols import position_symbol_to_canonical
 from trader.config import Settings
-from trader.models import PerformanceTracker, Signal
+from trader.models import PerformanceTracker, Signal, fmt_price
 from trader.reporting import describe_open
 
 _READ_TRIES = 3  # per position read
@@ -293,7 +293,7 @@ class PositionCloser:
         multiplier = self._settings.contract_multipliers.get(symbol, 1.0)
         pnl = (price - float(order.position["avg_price"])) * qty * multiplier
         perf.record_close(symbol, pnl, Signal.UP if qty > 0 else Signal.DOWN)
-        logger.info(f"{closed} @ {price:.2f}  PnL=${pnl:+,.2f}")
+        logger.info(f"{closed} @ {fmt_price(price)}  PnL=${pnl:+,.2f}")
         return pnl
 
     def _read(self) -> dict[str, dict] | None:

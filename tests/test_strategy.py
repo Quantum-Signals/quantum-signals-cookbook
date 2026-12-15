@@ -871,6 +871,11 @@ class TestEtfMismatchDays:
         strategy.handle_signal(FakeSignal(symbol="CL", signal=Signal.UP, signal_time_utc="2026-10-10T14:00:00Z"))
         assert [p["symbol"] for p in broker.get_open_positions()] == ["CL"]
 
+    def test_etf_broker_never_trades_fx(self):
+        strategy, broker = self._strategy()  # 6E → FXE
+        strategy.handle_signal(FakeSignal(symbol="6E", signal=Signal.UP, signal_time_utc="2026-12-14T15:00:00Z"))
+        assert broker.get_open_positions() == []
+
     def test_day_is_a_new_york_date(self):
         strategy, broker = self._strategy()
         # 2026-10-15 02:00 UTC is still 2026-10-14 in New York: a mismatch day.

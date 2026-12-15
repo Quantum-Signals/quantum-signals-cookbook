@@ -147,6 +147,54 @@ INSTRUMENTS: tuple[QSInstrument, ...] = (
         ironbeam_root="NG",
         ironbeam_exchange="XNYM",
     ),
+    # Currencies: CME futures quoted in US dollars per unit of the currency.
+    # On Alpaca, the Invesco CurrencyShares trust for each currency.
+    _inst(
+        "6E",
+        "EUR_USD",
+        "EURUSD",
+        "Euro",
+        "FXE",
+        "M6E",
+        alpaca_ticker="FXE",
+        ironbeam_root="6E",
+        ironbeam_micro_root="M6E",
+    ),
+    _inst(
+        "6J",
+        "JPY_USD",
+        "YEN_USD",
+        "Yen",
+        "FXY",
+        "MJY",
+        alpaca_ticker="FXY",
+        ironbeam_root="6J",
+        # MJY (JPY/USD) moves with 6J. M6J is USD/JPY, quoted the other way
+        # round, so an "up" 6J signal would need a sell there: not mapped.
+        ironbeam_micro_root="MJY",
+    ),
+    _inst(
+        "6B",
+        "GBP_USD",
+        "GBPUSD",
+        "British Pound",
+        "FXB",
+        "M6B",
+        alpaca_ticker="FXB",
+        ironbeam_root="6B",
+        ironbeam_micro_root="M6B",
+    ),
+    _inst(
+        "6A",
+        "AUD_USD",
+        "AUDUSD",
+        "Australian Dollar",
+        "FXA",
+        "M6A",
+        alpaca_ticker="FXA",
+        ironbeam_root="6A",
+        ironbeam_micro_root="M6A",
+    ),
     _inst(
         "AAPL",
         alpaca_ticker="AAPL",
@@ -336,6 +384,10 @@ def simulated_symbol_map() -> dict[str, dict[str, str]]:
         "UNG": "SMART",
         "NG": "NYMEX",
         "SI": "COMEX",
+        "FXE": "SMART",
+        "FXY": "SMART",
+        "FXB": "SMART",
+        "FXA": "SMART",
     }
 
     def _spec(symbol: str, sec_type: str) -> dict[str, str]:

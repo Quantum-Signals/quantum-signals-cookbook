@@ -125,3 +125,25 @@ def test_energy_and_metal_micros_are_recognised(micro, canonical):
     assert canonicalize(micro) == canonical
     assert position_symbol_to_canonical(micro) == canonical
     assert alpaca_symbol_map()[micro] == alpaca_symbol_map()[canonical]
+
+
+@pytest.mark.parametrize(
+    ("canonical", "names", "etf", "root", "micro"),
+    [
+        ("6E", ["6E", "EUR_USD", "EURUSD", "Euro"], "FXE", "6E", "M6E"),
+        ("6J", ["6J", "JPY_USD", "YEN_USD", "Yen"], "FXY", "6J", "MJY"),
+        ("6B", ["6B", "GBP_USD", "GBPUSD", "British Pound"], "FXB", "6B", "M6B"),
+        ("6A", ["6A", "AUD_USD", "AUDUSD", "Australian Dollar"], "FXA", "6A", "M6A"),
+    ],
+)
+def test_fx_instruments_map_on_every_broker(canonical, names, etf, root, micro):
+    alpaca = alpaca_symbol_map()
+    full, micros = ironbeam_symbol_map(use_micros=False), ironbeam_symbol_map(use_micros=True)
+    for name in names:
+        assert canonicalize(name) == canonical
+        assert alpaca[name] == etf
+        assert full[name] == root
+        assert micros[name] == micro
+    for broker_symbol in (etf, root, micro):
+        assert position_symbol_to_canonical(broker_symbol) == canonical
+    assert ironbeam_root_exchanges()[root] == ironbeam_root_exchanges()[micro] == "XCME"

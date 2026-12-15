@@ -1,4 +1,4 @@
-from trader.models import PerformanceTracker, Signal
+from trader.models import PerformanceTracker, Signal, fmt_price
 
 
 class TestPerformanceTracker:
@@ -77,3 +77,10 @@ class TestPerformanceTracker:
 
 
 import pytest
+
+
+def test_fmt_price_keeps_the_decimals_of_currency_prices():
+    assert fmt_price(6800.25) == "6,800.25"
+    assert fmt_price(72.0) == "72.00"
+    assert fmt_price(1.08275) == "1.08275"
+    assert fmt_price(0.0062455) == "0.0062455"

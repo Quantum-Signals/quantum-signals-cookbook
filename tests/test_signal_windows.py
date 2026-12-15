@@ -359,3 +359,42 @@ def test_times_are_read_again_during_the_session(monkeypatch, tmp_path, catalog)
     monkeypatch.setattr(sw.SignalWindows, "load", load)
     monkeypatch.setattr(app, "_RETRY_S", 0.2)
     assert _main(monkeypatch, tmp_path, b, times)[0] == ({"GC"}, {"SPY"})
+
+
+# ---------------------------------------------------------------------------
+# Session start against the entry windows
+# ---------------------------------------------------------------------------
+
+
+def _fx_windows(catalog):
+    catalog["catalog"] = {
+        "EUR_USD_DTC": meta("6E", ("03:00", "04:05"), "14:55"),
+        "SP500_DTC": meta("ES", ("09:45", "15:30"), "15:55"),
+    }
+    w = sw.SignalWindows(Settings(_env_file=None, qs_api_key="k", allowed_symbols="6E,ES"))
+    assert w.load()
+    return w
+
+
+def test_window_ending_before_the_session_starts_is_reported(catalog):
+    [message] = _fx_windows(catalog).session_start_warnings(ny(9, 30))
+    assert message.startswith("6E never trades: its entry window (open 03:00–04:05")
+    assert message.endswith("Set TRADER_SESSION_START_TIME=03:00 or earlier to trade all of it")
+
+
+def test_window_cut_short_by_the_session_start_is_reported(catalog):
+    [message] = _fx_windows(catalog).session_start_warnings(ny(3, 30))
+    assert message.startswith("6E misses the start of its entry window")
+    assert "TRADER_SESSION_START_TIME=03:00" in message
+
+
+def test_no_warning_when_the_session_starts_in_time(catalog):
+    assert _fx_windows(catalog).session_start_warnings(ny(2)) == []
+    assert _fx_windows(catalog).session_start_warnings(ny(3)) == []
+
+
+def test_suggested_time_is_in_the_session_timezone(catalog):
+    london = datetime(2026, 11, 19, 9, 0, tzinfo=ZoneInfo("Europe/London"))  # 04:00 in New York
+    [message] = _fx_windows(catalog).session_start_warnings(london)
+    assert "the session starts at 09:00" in message
+    assert "TRADER_SESSION_START_TIME=08:00" in message  # 03:00 New York

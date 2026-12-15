@@ -46,6 +46,7 @@ class SimulatedBroker(BrokerBase):
         "AAPL": 218.50, "SPY": 545.00, "QQQ": 470.00,
         "DIA": 425.00, "IWM": 205.00,
         "USO": 72.00, "GLD": 235.00, "SLV": 28.50, "UNG": 12.00,
+        "FXE": 107.00, "FXY": 60.00, "FXB": 125.00, "FXA": 64.00,
     }
 
     def __init__(

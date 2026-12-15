@@ -126,11 +126,38 @@ class SignalWindows:
         for symbol in self._symbols:
             window = self._by_symbol.get(symbol)
             logger.info(f"[windows] {symbol}: {window or 'no published times, session hours apply'}")
-            if window and window.entry_end and window.entry_end <= session_start.astimezone(window.tz).time():
-                logger.warning(
-                    f"[windows] {symbol} is never opened: its entry window ends before the session starts "
-                    "(TRADER_SESSION_START_TIME)"
-                )
+        self.warn_session_start(session_start)
+
+    def session_start_warnings(self, session_start: datetime) -> list[str]:
+        """One message per instrument whose entry window opens before the session starts.
+
+        The bot ignores signals before the session start, so such an instrument
+        loses part of its window, or all of it when the window ends first.
+        """
+        messages: list[str] = []
+        starts = f"{session_start:%H:%M}"
+        for symbol in self._symbols:
+            window = (self._by_symbol or {}).get(symbol)
+            if window is None or window.entry_start is None:
+                continue
+            start_in_window_tz = session_start.astimezone(window.tz)
+            if window.entry_start >= start_in_window_tz.time():
+                continue
+            # The time to suggest, in the session's own timezone.
+            opens = datetime.combine(start_in_window_tz.date(), window.entry_start, tzinfo=window.tz)
+            opens = opens.astimezone(session_start.tzinfo)
+            if window.entry_end is not None and window.entry_end <= start_in_window_tz.time():
+                problem = f"{symbol} never trades: its entry window ({window}) ends before the session starts"
+            else:
+                problem = f"{symbol} misses the start of its entry window ({window}): the session starts"
+            messages.append(
+                f"{problem} at {starts}. Set TRADER_SESSION_START_TIME={opens:%H:%M} or earlier to trade all of it"
+            )
+        return messages
+
+    def warn_session_start(self, session_start: datetime) -> None:
+        for message in self.session_start_warnings(session_start):
+            logger.warning(f"[windows] {message}")
 
     def allows(self, symbol: str, when: datetime) -> bool:
         """Whether *symbol* may be traded on a signal stamped *when*.

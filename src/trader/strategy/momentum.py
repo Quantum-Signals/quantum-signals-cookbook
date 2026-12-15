@@ -20,7 +20,7 @@ from qs_trader_symbols import (
     position_symbol_to_canonical,
     trading_targets,
 )
-from trader.models import PerformanceTracker, Signal, sig_label
+from trader.models import PerformanceTracker, Signal, fmt_price, sig_label
 from trader.signal_windows import SignalWindows
 from trader.strategy.base import StrategyBase
 
@@ -200,7 +200,7 @@ class MomentumStrategy(StrategyBase):
         self._use_fractional = broker.supports_fractional
 
         self._allowed = parse_allowed_symbols(settings.allowed_symbols)
-        self._mismatch_logged: set[tuple[str, date]] = set()
+        self._skip_logged: set[tuple[str, date]] = set()
 
         active_symbols = trading_targets(self._allowed)
         n_symbols = max(len(active_symbols), 1)
@@ -307,13 +307,13 @@ class MomentumStrategy(StrategyBase):
             if abs(qty) <= _DUST_QTY and qty < 0:
                 logger.info(
                     f"  Ignoring dust SHORT {_fmt_qty(abs(qty))}x {etf_sym} "
-                    f"@ {avg_price:.2f} — treating as flat"
+                    f"@ {fmt_price(avg_price)} — treating as flat"
                 )
                 continue
             self._net_qty[sig_sym] = qty
             self._total_cost[sig_sym] = qty * avg_price
             label = "LONG" if qty > 0 else "SHORT"
-            logger.info(f"  Synced {label} {_fmt_qty(abs(qty))}x {etf_sym} @ {avg_price:.2f} from broker")
+            logger.info(f"  Synced {label} {_fmt_qty(abs(qty))}x {etf_sym} @ {fmt_price(avg_price)} from broker")
         if pos_list:
             logger.info(f"Synced {len(pos_list)} existing position(s) from broker")
         else:
@@ -359,7 +359,7 @@ class MomentumStrategy(StrategyBase):
         ):
             return
 
-        if self._etf_mismatch_day(canon, signal_ts):
+        if self._etf_skip_day(canon, signal_ts):
             return
 
         elapsed = signal_ts - self._last_exec_time.get(canon, 0.0)
@@ -378,19 +378,22 @@ class MomentumStrategy(StrategyBase):
 
         self._execute(canon, sym, sig, signal_ts)
 
-    def _etf_mismatch_day(self, canon: str, signal_ts: float) -> bool:
-        """Whether this broker trades *canon* through an ETF holding another contract month that day."""
+    def _etf_skip_day(self, canon: str, signal_ts: float) -> bool:
+        """Whether an ETF rule stops *canon* from trading through its ETF that day."""
         etf, rule = rule_for(self.broker, canon)
         # Roll schedules follow the US exchange calendar, so the day is a New York date.
         day = datetime.fromtimestamp(signal_ts, NEW_YORK).date()
-        if not rule.mismatch_on(day):
+        if not rule.skips_on(day):
             return False
-        if (canon, day) not in self._mismatch_logged:
-            self._mismatch_logged.add((canon, day))
-            logger.info(
-                f"  -> {canon}: {etf} already holds the next contract month on {day}, "
-                "the signal does not yet — no trades today"
-            )
+        if (canon, day) not in self._skip_logged:
+            self._skip_logged.add((canon, day))
+            if rule.action == "skip":
+                logger.info(f"  -> {canon}: not traded through {etf} on this broker — {rule.reason}")
+            else:
+                logger.info(
+                    f"  -> {canon}: {etf} already holds the next contract month on {day}, "
+                    "the signal does not yet — no trades today"
+                )
         return True
 
     # ------------------------------------------------------------------
@@ -491,7 +494,7 @@ class MomentumStrategy(StrategyBase):
             self.perf.record_trade(canon, trade_action, leg.qty)
 
             logger.info(
-                f"  -> {leg.action} {_fmt_qty(leg.qty)}x {label} @ {price:.2f}  "
+                f"  -> {leg.action} {_fmt_qty(leg.qty)}x {label} @ {fmt_price(price)}  "
                 f"notional=${leg.qty * price * multiplier:,.2f}  "
                 f"({_leg_label(leg)})  [signal={canon}]  "
                 f"(net: {_fmt_signed_qty(new_net)} → {_fmt_signed_qty(new_net + signed_qty)})"

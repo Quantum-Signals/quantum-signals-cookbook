@@ -23,6 +23,10 @@ _DEFAULT_CONTRACT_MULTIPLIERS: dict[str, float] = {
     "CL": 1000.0, "GC": 100.0, "SI": 5000.0, "NG": 10000.0,
     "AAPL": 1.0, "SPY": 1.0, "QQQ": 1.0,
     "DIA": 1.0, "IWM": 1.0, "USO": 1.0, "GLD": 1.0, "SLV": 1.0, "UNG": 1.0,
+    # Currency futures: units of the currency per contract (price is USD per unit).
+    "6E": 125_000.0, "6J": 12_500_000.0, "6B": 62_500.0, "6A": 100_000.0,
+    "M6E": 12_500.0, "MJY": 1_250_000.0, "M6B": 6_250.0, "M6A": 10_000.0,
+    "FXE": 1.0, "FXY": 1.0, "FXB": 1.0, "FXA": 1.0,
 }
 
 
@@ -86,7 +90,7 @@ class Settings(BaseSettings):
     # Comma-separated in ``TRADER_ALLOWED_SYMBOLS``. Futures tickers (``GC``),
     # full QS names (``Gold``), or ETF tickers (``GLD``) all map to the same
     # — all equivalent forms map to the same instrument and route to the broker
-    # (e.g. GC→GLD on Alpaca). Empty = allow all catalog symbols.
+    # (e.g. GC→GLD on Alpaca). Required: the bot does not start when it is empty.
     allowed_symbols: Annotated[list[str], NoDecode] = []
     close_on_exit: bool = True
     # Close positions left by an earlier session before trading. Unset follows

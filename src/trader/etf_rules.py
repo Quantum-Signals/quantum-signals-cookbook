@@ -20,16 +20,16 @@ from typing import Literal, Optional
 from qs_trader_broker_core.base import BrokerBase
 from trader.market_calendar import is_holiday
 
-Action = Literal["allowed", "warn", "skip_on_mismatch"]
+Action = Literal["allowed", "warn", "skip", "skip_on_mismatch"]
 
 
 @dataclass(frozen=True)
 class EtfRule:
     action: Action
-    """allowed: trade normally. warn: trade, but warn at startup.
+    """allowed: trade normally. warn: trade, but warn at startup. skip: never trade, warn at startup.
     skip_on_mismatch: skip days when the ETF and the signal follow different months."""
 
-    # Used by "warn" only.
+    # Used by "warn" and "skip".
     reason: str = ""
     """Why the ETF is a poor stand-in for the future."""
 
@@ -39,6 +39,10 @@ class EtfRule:
     signal_roll_days: int = 0
     """The signal rolls N business days before the month's last business day."""
 
+    def skips_on(self, day: date) -> bool:
+        """Whether the signal is not traded through the ETF on *day*."""
+        return self.action == "skip" or self.mismatch_on(day)
+
     def mismatch_on(self, day: date) -> bool:
         if self.action != "skip_on_mismatch":
             return False
@@ -46,6 +50,15 @@ class EtfRule:
         signal_rolls = _business_days_before(_last_business_day(day.year, day.month), self.signal_roll_days)
         return etf_rolled < day <= signal_rolls
 
+
+# The currency signals trade from about 02:30 New York time; their ETFs only from 09:30.
+_FX_SKIP = EtfRule(
+    "skip",
+    reason=(
+        "the currency signals trade from about 02:30 New York time, when the ETF's market is closed; "
+        "orders would wait for the 09:30 open and fill hours after the signal"
+    ),
+)
 
 # Keyed by (signal, ETF). New pairs (for example metals: GC → GLD, SI → SLV) go here.
 RULES: dict[tuple[str, str], EtfRule] = {
@@ -57,6 +70,10 @@ RULES: dict[tuple[str, str], EtfRule] = {
         ),
     ),
     ("CL", "USO"): EtfRule("skip_on_mismatch", etf_roll_days=5, signal_roll_days=12),
+    ("6E", "FXE"): _FX_SKIP,
+    ("6J", "FXY"): _FX_SKIP,
+    ("6B", "FXB"): _FX_SKIP,
+    ("6A", "FXA"): _FX_SKIP,
 }
 
 ALLOWED = EtfRule("allowed")
