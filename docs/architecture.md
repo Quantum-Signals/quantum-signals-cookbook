@@ -86,15 +86,16 @@ Order of operations in [`src/trader/app.py`](../src/trader/app.py):
 | Step | Action |
 |------|--------|
 | 1 | `_setup_logging()` — stderr + first day log file |
-| 2 | `load_settings()` — `.env` + env vars + optional `--execution-interval` |
+| 2 | `load_settings()` — `.env` + env vars + optional `--execution-interval`; exits if `TRADER_ALLOWED_SYMBOLS` is empty |
 | 3 | `create_broker(settings)` → `broker.connect()` |
 | 4 | `_log_signal_catalog()` — QS signal catalog + subscriptions (best-effort) |
-| 5 | `run_startup_access_checks()` — symbol routing, QS subscriptions and broker tradability warnings |
+| 5 | `run_startup_access_checks()` — symbol routing, QS subscriptions, broker tradability and ETF-proxy warnings |
 | 6 | Instantiate strategy from `app._STRATEGIES` |
 | 7 | `PositionCloser.close_leftovers()` if `TRADER_CLOSE_ON_START` — close positions left by an earlier run |
-| 8 | `strategy.sync_positions()` — broker → strategy state |
-| 9 | Start daemon thread `stream_signals_thread()` |
-| 10 | Enter multi-day supervisor loop |
+| 8 | `SignalWindows.load()` + `warn_session_start()` if `TRADER_FOLLOW_SIGNAL_WINDOWS` — warn about entry windows that open before the session |
+| 9 | `strategy.sync_positions()` — broker → strategy state |
+| 10 | Start daemon thread `stream_signals_thread()` |
+| 11 | Enter multi-day supervisor loop |
 
 ### Intraday event loop
 
@@ -570,6 +571,7 @@ uv run pytest -v
 | `tests/test_strategy.py` | `MomentumStrategy` + `FakeSignal` |
 | `src/symbols/tests/test_catalog.py` | QS symbol catalog |
 | `src/brokers/ironbeam/tests/test_ironbeam_broker.py` | `IronbeamBroker` against a fake Ironbeam REST session |
+| `src/brokers/alpaca/tests/test_alpaca_broker.py` | `AlpacaBroker` symbol map and instrument kind |
 
 The tests use no live broker and no QuantumSignals API.
 
