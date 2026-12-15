@@ -132,7 +132,8 @@ A broker is its own package (in-tree under `src/brokers/`, or external):
    `DEFAULT_SYMBOL_MAP` from `qs_trader_symbols` (or a custom map). Make
    `__init__(self, settings=None)` self-load its settings
    (`settings or MyBrokerSettings()`) so `create_broker()` can build it with no
-   arguments.
+   arguments. Answer `instrument_kind()` honestly: `"etf"` makes the app apply
+   the ETF-proxy rules (for example, FX signals are never traded).
 4. **Register the entry point** in the package's own `pyproject.toml`:
    ```toml
    [project.entry-points.qs_trader_brokers]
@@ -140,7 +141,8 @@ A broker is its own package (in-tree under `src/brokers/`, or external):
    ```
 5. **`uv sync`** to write the entry-point metadata, then select it with
    `TRADER_BROKER=myname` and configure it via `MYBROKER_*` env vars. No change
-   to `create_broker` is needed.
+   to `create_broker` is needed. To run it under Docker, add a service to
+   `docker-compose.yml`, copied from `ironbeam` (see the README's Deployment section).
 6. **Add tests** next to the package (`src/brokers/<name>/tests/`), using a fake
    HTTP session or SDK client so they run without a broker account. See
    `src/brokers/ironbeam/tests/` for an example.

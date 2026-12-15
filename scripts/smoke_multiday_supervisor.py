@@ -8,7 +8,7 @@ logic added to ``trader.app``. It:
   * Monkey-patches ``trader.app.datetime`` with a sim clock that advances
     SPEED× faster than wall time.
   * Caps ``time.sleep`` so the supervisor loop runs as fast as the CPU allows.
-  * Calls ``trader.app.main()`` with ``RUN_DAYS=<days>`` so the supervisor
+  * Calls ``trader.app.main()`` with ``TRADER_RUN_DAYS=<days>`` so the supervisor
     exits cleanly after N EODs and prints a RUN SUMMARY.
   * Finally lists the per-day log files produced under ``logs/``.
 
@@ -75,16 +75,19 @@ def main() -> int:
     if args.clean and Path("logs").exists():
         shutil.rmtree("logs")
 
+    # Set in the environment, so they win over a .env file in the current folder.
     os.environ.setdefault("QUANTUMSIGNALS_API_KEY", "test_key_unused")
     os.environ["TRADER_BROKER"] = "simulated"
-    os.environ.setdefault("STRATEGY", "momentum")
-    os.environ.setdefault("CLOSE_ON_EXIT", "true")
-    os.environ.setdefault("SESSION_END_TIME", "16:00")
-    os.environ.setdefault("SESSION_START_TIME", "09:30")
-    os.environ.setdefault("SESSION_TIMEZONE", "America/New_York")
-    os.environ["RUN_DAYS"] = str(args.days)
+    os.environ["TRADER_ALLOWED_SYMBOLS"] = "ES,NQ"
+    os.environ["TRADER_FOLLOW_SIGNAL_WINDOWS"] = "false"  # offline: no catalog to read windows from
+    os.environ["TRADER_STRATEGY"] = "momentum"
+    os.environ["TRADER_CLOSE_ON_EXIT"] = "true"
+    os.environ["TRADER_SESSION_END_TIME"] = "16:00"
+    os.environ["TRADER_SESSION_START_TIME"] = "09:30"
+    os.environ["TRADER_SESSION_TIMEZONE"] = "America/New_York"
+    os.environ["TRADER_RUN_DAYS"] = str(args.days)
 
-    tz = ZoneInfo(os.environ["SESSION_TIMEZONE"])
+    tz = ZoneInfo(os.environ["TRADER_SESSION_TIMEZONE"])
     if args.start_day:
         start_date = real_datetime.strptime(args.start_day, "%Y-%m-%d").date()
     else:

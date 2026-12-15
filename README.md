@@ -137,7 +137,9 @@ that writes its own log folder:
 | `simulated` | `SIM_*` (no broker, no real orders) | `logs/simulated/` |
 
 All bots share `QUANTUMSIGNALS_API_KEY` and every `TRADER_*` setting. Each service sets its own
-`TRADER_BROKER`, so that variable is ignored. A bot receives only the variables listed in
+`TRADER_BROKER`, so that variable is ignored. With a shared `TRADER_ALLOWED_SYMBOLS`, currencies added for
+Ironbeam (`M6E`, …) are skipped by the Alpaca bot but still take a share of its `TRADER_DAILY_START_CAPITAL`;
+give the other instruments their amounts with `TRADER_SYMBOL_CAPITAL` if that matters. A bot receives only the variables listed in
 `docker-compose.yml`; an unset one falls back to the bot's default.
 
 **First setup**
