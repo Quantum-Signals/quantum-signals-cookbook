@@ -554,6 +554,14 @@ def _log_overall_summary(
 def main() -> None:
     run_id = _setup_logging()
     settings = load_settings()
+    if not settings.allowed_symbols:
+        # An empty list used to mean "every instrument", so instruments added to
+        # the catalog later were traded without anyone choosing them.
+        logger.critical(
+            "TRADER_ALLOWED_SYMBOLS is empty. Set it to the instruments to trade, "
+            "for example TRADER_ALLOWED_SYMBOLS=MES,MNQ"
+        )
+        sys.exit(1)
     tz = _get_tz(settings)
 
     if settings.broker == "simulated":
@@ -634,6 +642,9 @@ def main() -> None:
             closer.close_leftovers()
 
         windows = SignalWindows(settings) if settings.follow_signal_windows else None
+        if windows is not None and windows.load():
+            # Said at startup, not only when the first session opens hours later.
+            windows.warn_session_start(_compute_next_session_window(datetime.now(tz), settings)[0])
         strategy = strategy_cls(broker, perf, settings, windows=windows)
         strategy.sync_positions()
 

@@ -219,6 +219,10 @@ ALPACA_PAPER=true
   money. Paper and live accounts have different API keys.
 - Alpaca trades stocks and ETFs only, so futures signals are traded through a related ETF: for example the
   S&P 500 signal (`ES`) trades `SPY`. See [Symbols](#symbols).
+- Where an ETF follows its future poorly, the bot adjusts and says so in the log: it warns at startup for
+  natural gas (UNG's spread is larger than the signal's edge), skips crude oil on the few days a month USO
+  holds a different contract month from the signal, and never trades the currency signals (their ETFs are
+  closed when those signals trade).
 - Buys can be fractional shares. Alpaca does not allow fractional short positions, so short positions are
   kept in whole shares and the remainder is carried over to the next order.
 - Orders are market orders. With `ALPACA_USE_MARKET_ORDERS=false` they are limit orders at the last price.
@@ -256,9 +260,13 @@ uv run --env-file .env python scripts/smoke_ironbeam.py
 | `MCL`, `MGC`, `SIL` | Micro crude oil, gold, silver | $100, $10, $1,000 |
 | `ES`, `NQ`, `YM`, `RTY` | Full-size equity index futures | $50, $20, $5, $50 |
 | `CL`, `GC`, `SI`, `NG` | Full-size crude oil, gold, silver, natural gas | $1,000, $100, $5,000, $10,000 |
+| `M6E`, `MJY`, `M6B`, `M6A` | Micro currency futures (euro, yen, pound, Australian dollar) | 12,500 EUR, 1,250,000 JPY, 6,250 GBP, 10,000 AUD per contract |
+| `6E`, `6J`, `6B`, `6A` | Full-size currency futures | 125,000 EUR, 12,500,000 JPY, 62,500 GBP, 100,000 AUD per contract |
 
 - Any other name for an instrument (`SPY`, `S&P500`, `Gold`) trades the full-size contract.
-- Natural gas has no micro contract. An empty `TRADER_ALLOWED_SYMBOLS` trades every instrument at full size.
+- Currency futures are priced in US dollars per unit of the currency, so a contract's value is the price
+  times its size: one 6E at 1.08 is 1.08 × 125,000 = $135,000.
+- Natural gas has no micro contract.
 - Naming both sizes of one instrument (for example `ES,MES`) stops the bot at startup.
 
 **Order size and margin.** Every order is at least one contract, whatever `TRADER_DAILY_START_CAPITAL` says.
@@ -297,8 +305,9 @@ be wrong. It never stops an order.
 ## Symbols
 
 Set `TRADER_ALLOWED_SYMBOLS` to the instruments you want to trade, separated by commas. Each instrument has
-several names, and any of them works: `ES`, `SPY` and `S&P500` all select the S&P 500 signal. Leave it empty
-to trade every instrument below.
+several names, and any of them works: `ES`, `SPY` and `S&P500` all select the S&P 500 signal. It is required:
+the bot does not start when it is empty, so an instrument added to this list later is never traded until you
+name it.
 
 | Instrument | Names you can use | Alpaca trades | Ironbeam trades |
 |---|---|---|---|
@@ -310,12 +319,27 @@ to trade every instrument below.
 | Gold | `GC`, `Gold`, `GLD`, `MGC` | GLD | GC, or MGC |
 | Silver | `SI`, `Silver`, `SLV`, `SIL` | SLV | SI, or SIL |
 | Natural gas | `NG`, `Natural Gas`, `Gas`, `UNG` | UNG | NG |
+| Euro | `6E`, `EUR_USD`, `EURUSD`, `Euro`, `FXE`, `M6E` | FXE | 6E, or M6E |
+| Japanese yen | `6J`, `JPY_USD`, `YEN_USD`, `Yen`, `FXY`, `MJY` | FXY | 6J, or MJY |
+| British pound | `6B`, `GBP_USD`, `GBPUSD`, `British Pound`, `FXB`, `M6B` | FXB | 6B, or M6B |
+| Australian dollar | `6A`, `AUD_USD`, `AUDUSD`, `Australian Dollar`, `FXA`, `M6A` | FXA | 6A, or M6A |
 | Apple | `AAPL` | AAPL | Not available |
 
 On Ironbeam, the name you write decides the contract size: `MES` trades the micro contract, any other name for
 the S&P 500 trades `ES` (see [Contract size](#ironbeam)). The ETFs Alpaca trades follow the futures closely but
 not exactly. At startup the log lists how each name is
 routed (`Symbol routing`).
+
+**Currency signals trade early in the day.** The FX signals (6E, 6J, 6B, 6A) enter between about 02:30 and
+04:05 New York time and exit at 14:55. The bot ignores signals before `TRADER_SESSION_START_TIME` (09:30 by
+default), so to trade them set `TRADER_SESSION_START_TIME=02:00`. Each instrument still trades only inside its
+own window, so the stock index signals are not affected. At startup, and at the start of each trading day,
+the bot warns about any instrument whose entry window opens before the session starts, with the start time
+to set.
+
+Currencies trade on Ironbeam only. Alpaca's currency ETFs (FXE, FXY, FXB, FXA) trade only during stock
+market hours, so orders sent at 03:00 would wait for the 09:30 open; the bot skips the currency signals on
+Alpaca and says so at startup.
 
 Your QuantumSignals subscription must include a signal for each instrument; at startup the bot warns about
 instruments you have no subscription for.
@@ -426,7 +450,7 @@ variables listed in `docker-compose.yml`.
 | `QUANTUMSIGNALS_API_KEY` | (required) | Your QuantumSignals API key. Required with every broker |
 | `TRADER_BROKER` | `simulated` | `simulated`, `alpaca`, `ironbeam`, or any other installed broker. Under Docker Compose, set by each service |
 | `TRADER_STRATEGY` | `momentum` | Trading strategy. `momentum` is the only one today |
-| `TRADER_ALLOWED_SYMBOLS` | (all) | Instruments to trade, comma-separated; see [Symbols](#symbols). Empty trades every instrument |
+| `TRADER_ALLOWED_SYMBOLS` | (required) | Instruments to trade, comma-separated; see [Symbols](#symbols). The bot does not start when it is empty |
 
 ### Sizing and timing
 
@@ -440,7 +464,7 @@ variables listed in `docker-compose.yml`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `TRADER_SESSION_START_TIME` | `09:30` | Time trading starts each day (24-hour, `HH:MM`) |
+| `TRADER_SESSION_START_TIME` | `09:30` | Time trading starts each day (24-hour, `HH:MM`). `02:00` to trade the currency signals on Ironbeam |
 | `TRADER_SESSION_END_TIME` | `15:55` | Time all positions are closed and the daily summary is logged |
 | `TRADER_SESSION_TIMEZONE` | `America/New_York` | Time zone of the two times above |
 | `TRADER_RUN_DAYS` | `0` | `0` runs until stopped; `N` stops after N trading days |

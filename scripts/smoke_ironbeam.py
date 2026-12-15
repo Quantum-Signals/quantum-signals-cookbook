@@ -57,7 +57,7 @@ def main() -> int:
                         print(f"  {canon:5s} -> (none)")
                         continue
                     price = broker.get_last_price(contract)
-                    shown = f"{price:,.2f}" if price is not None else "no quote"
+                    shown = f"{price:,.6g}" if price is not None else "no quote"
                     print(f"  {canon:5s} -> {contract.exch_sym:16s} {shown}")
                 except Exception as exc:
                     print(f"  {canon:5s} -> FAILED: {type(exc).__name__}: {exc}")

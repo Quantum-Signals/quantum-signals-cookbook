@@ -253,6 +253,12 @@ def test_contract_size_follows_the_symbol_list():
     assert (m["GC"], m["Gold"], m["SI"], m["CL"]) == ("MGC", "MGC", "SIL", "CL")
 
 
+def test_fx_contract_size_follows_the_symbol_list():
+    m = _symbol_map_for("M6E,6J")
+    assert (m["6E"], m["EUR_USD"], m["Euro"]) == ("M6E", "M6E", "M6E")
+    assert (m["6J"], m["Yen"], m["6B"], m["6A"]) == ("6J", "6J", "6B", "6A")
+
+
 def test_product_without_a_micro_trades_full_size():
     assert _symbol_map_for("NG")["NG"] == "NG"
     assert _symbol_map_for("MES,NG")["Natural Gas"] == "NG"

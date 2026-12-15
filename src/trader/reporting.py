@@ -9,7 +9,7 @@ from loguru import logger
 
 from qs_trader_broker_core.base import BrokerBase
 from qs_trader_symbols import position_symbol_to_canonical
-from trader.models import PerformanceTracker, Signal
+from trader.models import PerformanceTracker, Signal, fmt_price
 
 # Trading minutes per day for US equities (9:30 AM - 4:00 PM ET = 6.5 hours)
 _TRADING_MINUTES_PER_DAY = 390
@@ -708,7 +708,7 @@ def format_day_summary(
             label = "LONG" if qty >= 0 else "SHORT"
             lines.append(
                 f"  {label:<5} {_format_qty(abs(qty)):>8} {p.get('symbol', '?')}  "
-                f"avg={avg:.2f}"
+                f"avg={fmt_price(avg)}"
             )
     elif not snapshot.get("positions_known", True):
         lines.append("  (unknown — positions could not be read)")

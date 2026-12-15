@@ -118,7 +118,12 @@ QS stream thread  →  signal_queue  →  main thread (strategy + broker)
 
 ### Multi-day supervisor
 
-When `TRADER_RUN_DAYS=0` (default), the process runs until Ctrl-C:
+When `TRADER_RUN_DAYS=0` (default), the process runs until Ctrl-C.
+
+At startup, `main()` exits if `TRADER_ALLOWED_SYMBOLS` is empty, then (with
+`TRADER_FOLLOW_SIGNAL_WINDOWS`) reads the signal windows and warns about any instrument whose
+entry window opens before `TRADER_SESSION_START_TIME`, naming the start time to set
+(`SignalWindows.warn_session_start()`; repeated at each session start). Then each day:
 
 1. `_compute_next_session_window()` — next trading day `TRADER_SESSION_START_TIME` → `TRADER_SESSION_END_TIME`
 2. If before start → `_sleep_until()` (discards off-hours signals from queue)
@@ -170,6 +175,7 @@ When `TRADER_RUN_DAYS=0` (default), the process runs until Ctrl-C:
 │   ├── config.py           # app Settings (orchestration), multipliers
 │   ├── access_control.py   # startup QS + broker entitlement checks
 │   ├── signal_windows.py   # published entry windows and exit times
+│   ├── etf_rules.py        # what to do when a broker trades a futures signal through an ETF
 │   ├── market_calendar.py  # US market holidays and half days
 │   ├── models.py           # Signal enum, PerformanceTracker
 │   ├── streaming.py        # QS SSE → queue
@@ -196,7 +202,7 @@ When `TRADER_RUN_DAYS=0` (default), the process runs until Ctrl-C:
 | Closing | `closing.py` | `PositionCloser`, `StopGuard` |
 | Config | `config.py` | `Settings`, `load_settings` |
 | Schedule | `signal_windows.py`, `market_calendar.py` | `SignalWindows`, `is_holiday`, `early_close` |
-| Access | `access_control.py` | `run_startup_access_checks` |
+| Access | `access_control.py`, `etf_rules.py` | `run_startup_access_checks`, `rule_for` |
 | Symbols | `src/symbols/` (`qs_trader_symbols`) | `canonicalize`, `parse_allowed_symbols`, broker map helpers |
 | Ingestion | `streaming.py` | `stream_signals_thread` |
 | Execution | `trader/brokers/` (discovery) + `src/brokers/*` (packages) | `create_broker`, `BrokerBase` implementations |
@@ -266,13 +272,31 @@ QuantumSignals emits objects consumed by `handle_signal(signal)`.
 | `GC` | `Gold`, `GLD`, `MGC` | GLD | GC / MGC |
 | `SI` | `Silver`, `SLV`, `SIL` | SLV | SI / SIL |
 | `NG` | `Natural Gas`, `Gas`, `UNG` | UNG | NG / none |
+| `6E` | `EUR_USD`, `EURUSD`, `Euro`, `FXE`, `M6E` | FXE | 6E / M6E |
+| `6J` | `JPY_USD`, `YEN_USD`, `Yen`, `FXY`, `MJY` | FXY | 6J / MJY |
+| `6B` | `GBP_USD`, `GBPUSD`, `British Pound`, `FXB`, `M6B` | FXB | 6B / M6B |
+| `6A` | `AUD_USD`, `AUDUSD`, `Australian Dollar`, `FXA`, `M6A` | FXA | 6A / M6A |
 | `AAPL` | | AAPL | none |
 
 Defined in `qs_trader_symbols`. Each broker builds its tradable map from that catalog (see [brokers.md § Symbol maps](brokers.md#symbol-maps)).
 
-Ironbeam (`TRADER_BROKER=ironbeam`) trades the futures themselves, in the size named in `TRADER_ALLOWED_SYMBOLS`: `MES`, `MNQ`, `MYM`, `M2K`, `MCL`, `MGC`, `SIL` trade micros; `ES`, `NQ`, `YM`, `RTY`, `CL`, `GC`, `SI`, `NG` and other names trade full-size roots. Positions are keyed by root, so `contract_multipliers` (MES = 5, MCL = 100, …) apply directly. AAPL has no futures root and is skipped.
+Ironbeam (`TRADER_BROKER=ironbeam`) trades the futures themselves, in the size named in `TRADER_ALLOWED_SYMBOLS`: `MES`, `MNQ`, `MYM`, `M2K`, `MCL`, `MGC`, `SIL`, `M6E`, `MJY`, `M6B`, `M6A` trade micros; `ES`, `NQ`, `YM`, `RTY`, `CL`, `GC`, `SI`, `NG`, `6E`, `6J`, `6B`, `6A` and other names trade full-size roots. Positions are keyed by root, so `contract_multipliers` (MES = 5, MCL = 100, 6E = 125,000, …) apply directly. AAPL has no futures root and is skipped.
 
-Set `TRADER_ALLOWED_SYMBOLS` using **any alias** for an instrument (`ES`, `SPY`, or `S&P500` all select the same product). Empty = allow the full catalog.
+Set `TRADER_ALLOWED_SYMBOLS` using **any alias** for an instrument (`ES`, `SPY`, or `S&P500` all select the same product). It is required: `app.main()` exits when it is empty, so instruments added to the catalog are never traded unless named.
+
+**ETF-proxy rules** (`etf_rules.py`). A broker that trades the future itself (Ironbeam) trades every signal
+normally. When a broker trades a signal through an ETF (Alpaca, simulated; `BrokerBase.instrument_kind()`
+returns `"etf"`), the rule for that (signal, ETF) pair in `RULES` applies; a pair not listed is allowed:
+
+| Signal → ETF | Action | Why |
+|---|---|---|
+| `NG` → UNG | `warn` (startup) | UNG's spread is bigger than the NG signal's average edge |
+| `CL` → USO | `skip_on_mismatch` | No trades on the days USO already holds the next contract month and the signal does not (worked out from the two roll schedules) |
+| `6E` → FXE, `6J` → FXY, `6B` → FXB, `6A` → FXA | `skip` (warns at startup) | The FX signals enter around 02:30–04:05 New York time, when the ETFs' market is closed; orders would wait for the 09:30 open |
+
+**Currency trading hours.** The FX signals enter between about 02:30 and 04:05 New York time and exit at 14:55.
+To trade them on Ironbeam, set `TRADER_SESSION_START_TIME=02:00`; other instruments still trade only inside
+their own windows.
 
 ---
 
@@ -298,7 +322,7 @@ By default, capital is split equally across active symbols:
 target_daily_notional_per_symbol = TRADER_DAILY_START_CAPITAL / n_active_symbols
 ```
 
-- `n_active_symbols` = count of canonical instruments from `trading_targets()` (minimum 1). Empty `TRADER_ALLOWED_SYMBOLS` → every instrument in the catalog.
+- `n_active_symbols` = count of canonical instruments from `trading_targets()` (minimum 1). `TRADER_ALLOWED_SYMBOLS` is never empty for the bot (it refuses to start).
 - Example: `$100,000` capital, `TRADER_ALLOWED_SYMBOLS=ES,NQ` → **$50,000 notional per symbol per day**
 
 **Weighted allocation (optional):**
@@ -381,9 +405,11 @@ The 3:1 capital ratio produces ~6× more IWM shares (due to lower price).
 #### Per-interval behavior (`handle_signal`)
 
 1. Filter: null signal, `TRADER_ALLOWED_SYMBOLS` / `is_symbol_allowed()`, unknown names only as passthrough
-2. **Interval gate:** at most one execution per symbol per `TRADER_EXECUTION_INTERVAL_MINUTES`, comparing the **signal's UTC timestamp** (floored to whole seconds) against `_last_exec_time` — not wall-clock arrival time. This keeps ES and NQ aligned when they share the same QS bar timestamp.
-3. **STABLE:** no order; timer still updated
-4. **UP / DOWN:** call `_execute()`
+2. **Signal window:** outside the instrument's published entry window (`SignalWindows.allows()`), nothing is traded
+3. **ETF rule:** `_etf_skip_day()` skips the signal when its ETF rule says so for that New York date (`skip`, or a `skip_on_mismatch` day)
+4. **Interval gate:** at most one execution per symbol per `TRADER_EXECUTION_INTERVAL_MINUTES`, comparing the **signal's UTC timestamp** (floored to whole seconds) against `_last_exec_time` — not wall-clock arrival time. This keeps ES and NQ aligned when they share the same QS bar timestamp.
+5. **STABLE:** no order; timer still updated
+6. **UP / DOWN:** call `_execute()`
 
 #### Broker-reconciled execution (`_execute`)
 
@@ -475,10 +501,11 @@ Full reference of settings, brokers and symbols: [README.md § Configuration ref
 | `TRADER_DAILY_START_CAPITAL` | Daily notional budget, split across symbols for order sizing (default 1,000,000) |
 | `TRADER_SYMBOL_CAPITAL` | Per-symbol capital allocation (e.g. `ES:60000,NQ:40000`); overrides equal split |
 | `TRADER_EXECUTION_INTERVAL_MINUTES` | Execution gate (one trade per symbol per interval) |
-| `TRADER_ALLOWED_SYMBOLS` | Filters QS symbols (any alias: `ES`, `SPY`, `S&P500`) |
+| `TRADER_ALLOWED_SYMBOLS` | Required. Filters QS symbols (any alias: `ES`, `SPY`, `S&P500`); the name also picks the Ironbeam contract size |
 | `TRADER_BROKER` | Selects the broker (`simulated` = no real orders, the default); drives fractional vs whole-share sizing |
 | `ALPACA_PAPER` | Paper vs live account when `TRADER_BROKER=alpaca` |
 | `TRADER_FOLLOW_SIGNAL_WINDOWS` | Gates entries to each signal's published window and closes at its exit time |
+| `TRADER_SESSION_START_TIME` | Signals before it are discarded; set `02:00` for the FX signals (the bot warns when a window opens earlier) |
 
 ### Paper vs live (summary)
 
@@ -534,10 +561,11 @@ uv run pytest -v
 |------|--------|
 | `tests/test_models.py` | `PerformanceTracker` |
 | `tests/test_reporting.py` | Account panel and daily summary |
-| `tests/test_access_control.py` | Startup QS entitlement checks |
+| `tests/test_access_control.py` | Startup QS entitlement and ETF-proxy warnings |
+| `tests/test_etf_rules.py` | ETF-proxy rules (USO roll days, FX skip) |
 | `src/brokers/core/tests/test_simulated_broker.py` | `SimulatedBroker` (co-located with the core broker package) |
-| `tests/test_signal_windows.py` | Published entry and exit times |
-| `tests/test_shutdown.py` | Closing on every stop path, until flat |
+| `tests/test_signal_windows.py` | Published entry and exit times, session-start warnings |
+| `tests/test_shutdown.py` | Closing on every stop path, until flat; no start without symbols |
 | `tests/test_market_calendar.py` | US holidays and half days |
 | `tests/test_strategy.py` | `MomentumStrategy` + `FakeSignal` |
 | `src/symbols/tests/test_catalog.py` | QS symbol catalog |

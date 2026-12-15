@@ -143,3 +143,8 @@ class PerformanceTracker:
             f"Gross PnL=${self.gross_pnl:+,.2f} | "
             f"W={self.winning_trades} L={self.losing_trades}"
         )
+
+
+def fmt_price(price: float) -> str:
+    """A price for the log: 2 decimals, or more for small prices (currencies: 1.08275, 0.0062455)."""
+    return f"{price:,.2f}" if abs(price) >= 10 else f"{price:.6g}"

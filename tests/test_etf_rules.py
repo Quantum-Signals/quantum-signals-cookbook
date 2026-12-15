@@ -38,3 +38,16 @@ def test_futures_are_always_allowed():
     broker = SimulatedBroker(symbol_map={"CL": {"symbol": "CL", **FUT}, "NG": {"symbol": "NG", **FUT}})
     assert rule_for(broker, "CL") == (None, ALLOWED)
     assert rule_for(broker, "NG") == (None, ALLOWED)
+
+
+def test_fx_is_never_traded_through_an_etf():
+    broker = SimulatedBroker()  # 6E → FXE, 6J → FXY, 6B → FXB, 6A → FXA
+    for signal, etf in (("6E", "FXE"), ("6J", "FXY"), ("6B", "FXB"), ("6A", "FXA")):
+        found, rule = rule_for(broker, signal)
+        assert (found, rule.action) == (etf, "skip")
+        assert rule.skips_on(date(2026, 12, 14))
+
+
+def test_fx_futures_are_allowed():
+    broker = SimulatedBroker(symbol_map={"6E": {"symbol": "6E", **FUT}})
+    assert rule_for(broker, "6E") == (None, ALLOWED)

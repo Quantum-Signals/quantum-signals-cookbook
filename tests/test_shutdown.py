@@ -588,3 +588,12 @@ def test_closing_orders_are_counted_under_the_instrument():
     _, left, perf = _close(b)
     assert left == {} and perf.order_counts()["COVER"] == 6  # counted in contracts, like entries
     assert list(perf.symbol_stats) == ["ES"]
+
+
+def test_bot_refuses_to_start_without_symbols(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(app, "load_settings", lambda: _settings(allowed_symbols=""))
+    monkeypatch.setattr(app, "create_broker", lambda s: pytest.fail("no broker should be created"))
+    with pytest.raises(SystemExit) as exit_:
+        app.main()
+    assert exit_.value.code == 1

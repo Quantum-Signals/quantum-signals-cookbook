@@ -160,12 +160,14 @@ def qs_entitlement_warnings(settings: Settings, targets: list[str]) -> list[str]
 
 
 def etf_proxy_warnings(broker: BrokerBase, targets: Iterable[str]) -> list[str]:
-    """Warn for each target this broker trades through an ETF with a ``warn`` rule."""
+    """Warn for each target this broker trades through an ETF with a ``warn`` or ``skip`` rule."""
     warnings: list[str] = []
     for key in targets:
         etf, rule = rule_for(broker, key)
         if rule.action == "warn":
             warnings.append(f"{key} is traded through {etf} on this broker, not the future: {rule.reason}")
+        elif rule.action == "skip":
+            warnings.append(f"{key} is not traded on this broker (it would trade {etf}): {rule.reason}")
     return warnings
 
 

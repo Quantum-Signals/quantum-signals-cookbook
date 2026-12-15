@@ -107,6 +107,12 @@ def test_etf_broker_warns_on_ng_only():
     assert warnings[0].startswith("NG is traded through UNG")
 
 
+def test_etf_broker_warns_that_fx_is_not_traded():
+    broker = SimulatedBroker(SimulatedSettings())  # maps 6E → FXE, like Alpaca
+    [warning] = etf_proxy_warnings(broker, ["ES", "6E"])
+    assert warning.startswith("6E is not traded on this broker (it would trade FXE)")
+
+
 def test_futures_broker_does_not_warn_on_ng():
     broker = SimulatedBroker(SimulatedSettings(), symbol_map={"NG": {"symbol": "NG", **FUT}})
     assert etf_proxy_warnings(broker, ["NG"]) == []

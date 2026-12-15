@@ -45,7 +45,7 @@ one:
 
 ```
 TRADER_BROKER=simulated   → simulated broker (SimulatedBroker, in core; the default)
-TRADER_BROKER=alpaca      → AlpacaBroker      (REST, ETFs, fractional longs)
+TRADER_BROKER=alpaca      → AlpacaBroker      (REST, ETFs, fractional longs; FX signals skipped)
 TRADER_BROKER=ironbeam    → IronbeamBroker    (REST v3, CME Group futures)
 ```
 
@@ -87,6 +87,7 @@ contracts and `None` conventions):
 | `cancel_working_orders() -> bool` | Optional. Cancel all working orders; `True` only if the broker confirms none is left. Without it, a close with an unknown outcome is never resent |
 | `get_account_summary() -> dict` | NLV, PnL, buying power |
 | `get_open_positions()` / `get_positions_for_sync() -> list[dict]` | Positions (the latter with signed qty) |
+| `instrument_kind(qs_symbol) -> "future" \| "etf" \| None` | Whether the broker trades the symbol as a future or through an ETF (`None` = not tradable). The app applies the ETF-proxy rules in `trader/etf_rules.py` from this answer, never from the broker's name (for example, FX signals are skipped when the answer is `"etf"`). Answer from the symbol map, with no network call |
 | `startup_entitlement_warnings(symbols) -> list[str]` | Optional. Warnings logged once at startup, e.g. symbols the account cannot trade |
 
 Declare capabilities as class attributes rather than letting the app check a
@@ -109,7 +110,7 @@ that catalog:
 |-----|----------|---------|
 | `INSTRUMENTS` / `canonicalize()` | `qs_trader_symbols` | QS alias → canonical key (`ES`, `NQ`, …) |
 | `AlpacaBroker.DEFAULT_SYMBOL_MAP` | built via `alpaca_symbol_map()` | QS alias → tradable ETF/stock ticker |
-| `IronbeamBroker` symbol map | built at startup by `_symbol_map_for()` from `ironbeam_symbol_map()` and `TRADER_ALLOWED_SYMBOLS` | QS alias → futures root (`ES`, or `MES` when `TRADER_ALLOWED_SYMBOLS` names `MES`); the contract month is resolved at runtime. AAPL is omitted |
+| `IronbeamBroker` symbol map | built at startup by `_symbol_map_for()` from `ironbeam_symbol_map()` and `TRADER_ALLOWED_SYMBOLS` | QS alias → futures root (`ES`, or `MES` when `TRADER_ALLOWED_SYMBOLS` names `MES`; `6E` or `M6E` for the euro); the contract month is resolved at runtime (quarterly for currencies). AAPL is omitted |
 | `SimulatedBroker.DEFAULT_SYMBOL_MAP` | built via `simulated_symbol_map()` | Dry-run contract shapes; `.DEFAULT_PRICES` seeds quotes |
 
 Each broker accepts an optional `symbol_map` (and the simulator, `sim_prices`)
