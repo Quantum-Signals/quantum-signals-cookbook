@@ -428,13 +428,13 @@ def _run_consistency_checks(
         qty = float(p.get("pos", p.get("qty", 0)))
         sym_stats = perf.symbol_stats.get(sym)
         if sym_stats:
-            tc = sym_stats.trade_counts
-            expected = tc["BUY"] + tc["COVER"] - tc["SELL"] - tc["SHORT"]
-            # Note: This check is approximate due to fractional quantities
+            tq = sym_stats.traded_qty
+            expected = tq["BUY"] + tq["COVER"] - tq["SELL"] - tq["SHORT"]
+            # Tolerates rounding by the broker (e.g. fractional shares floored).
             if abs(qty - expected) > 1.0:
                 warnings.append(
                     f"Position mismatch for {sym}: qty={qty:.4f}, "
-                    f"expected from trades={expected}"
+                    f"expected from trades={expected:.4f}"
                 )
 
     # Check: Σ $/decision = Notional/Decision

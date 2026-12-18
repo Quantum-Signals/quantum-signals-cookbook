@@ -35,8 +35,12 @@ class SymbolStats:
     signal_counts: dict[int, int] = field(
         default_factory=lambda: {Signal.UP: 0, Signal.STABLE: 0, Signal.DOWN: 0}
     )
+    # Fills per action, and the shares or contracts they traded.
     trade_counts: dict[str, int] = field(
         default_factory=lambda: {"BUY": 0, "SELL": 0, "SHORT": 0, "COVER": 0}
+    )
+    traded_qty: dict[str, float] = field(
+        default_factory=lambda: {"BUY": 0.0, "SELL": 0.0, "SHORT": 0.0, "COVER": 0.0}
     )
     realized_pnl: float = 0.0
 
@@ -44,8 +48,9 @@ class SymbolStats:
         self.signal_counts[sig] += 1
 
     def record_trade(self, action: TradeAction, qty: float) -> None:
-        """Record a trade action. qty is always positive (count of shares)."""
-        self.trade_counts[action] += int(qty) if qty == int(qty) else 1
+        """Record one fill of *qty* (always positive) shares or contracts."""
+        self.trade_counts[action] += 1
+        self.traded_qty[action] += qty
 
     def total_signals(self) -> int:
         return sum(self.signal_counts.values())
@@ -55,6 +60,7 @@ class SymbolStats:
             self.signal_counts[k] = 0
         for k in self.trade_counts:
             self.trade_counts[k] = 0
+            self.traded_qty[k] = 0.0
         self.realized_pnl = 0.0
 
 
