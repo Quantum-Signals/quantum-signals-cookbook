@@ -355,6 +355,9 @@ instruments you have no subscription for.
 - **Direction.** An "up" signal buys one slice, a "down" signal sells one slice, and "stable" holds. Several
   signals in one direction build a larger position; signals in the other direction reduce it and can reverse
   it.
+- **Smoothing.** Off by default: the direction comes from the signal at the decision point only. Set
+  `TRADER_SMOOTHING_PERCENT` to decide on every signal since the previous decision instead (see
+  [Smoothing](#smoothing)).
 - **Slice size.** The capital for an instrument is spread over the day's intervals. With the default 5-minute
   interval there are 78 intervals in a 6.5-hour day, so each slice is worth about 1/78 of the instrument's
   capital.
@@ -362,6 +365,21 @@ instruments you have no subscription for.
   To set amounts per instrument, use `TRADER_SYMBOL_CAPITAL`.
 - **Broker as reference.** Before every order the bot reads the position from the broker, so a failed order, a
   partial fill or a manual trade is corrected at the next interval.
+
+### Smoothing
+
+`TRADER_SMOOTHING_PERCENT=X` makes the bot look at every signal it received for an instrument since its
+previous decision, not only the last one. Up counts +1, stable 0 and down −1. The direction is the sign of
+the sum, and the bot trades only if at least X% of those signals point that way; otherwise it holds, as for a
+stable signal.
+
+Example: with a 5-minute interval, the signals since the previous decision are down, down, down, down, up.
+
+| Setting | Decision |
+|---|---|
+| `TRADER_SMOOTHING_PERCENT=0` (default, no smoothing) | Up: the last signal alone decides, so the bot buys a slice |
+| `TRADER_SMOOTHING_PERCENT=80` | Down: the sum is −3 and 4 of 5 signals (80%) agree, so the bot sells a slice |
+| `TRADER_SMOOTHING_PERCENT=90` | Hold: only 80% of the signals agree, less than 90% |
 
 ### Capital per instrument
 
@@ -461,6 +479,7 @@ variables listed in `docker-compose.yml`.
 | `TRADER_DAILY_START_CAPITAL` | `1000000` | Capital per day, split equally between instruments to size orders. It is not read from the account; set it to the amount you want the bot to use |
 | `TRADER_SYMBOL_CAPITAL` | (empty) | Capital per instrument, for example `ES:60000,NQ:40000`. Any instrument name works |
 | `TRADER_EXECUTION_INTERVAL_MINUTES` | `5` | Minutes between two trades of the same instrument |
+| `TRADER_SMOOTHING_PERCENT` | `0` | `0` = no smoothing. `X` (1–100) = trade only if at least X% of the signals since the previous decision agree with their sum; see [Smoothing](#smoothing) |
 
 ### Trading day
 

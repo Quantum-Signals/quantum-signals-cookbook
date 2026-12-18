@@ -409,8 +409,9 @@ The 3:1 capital ratio produces ~6× more IWM shares (due to lower price).
 2. **Signal window:** outside the instrument's published entry window (`SignalWindows.allows()`), nothing is traded
 3. **ETF rule:** `_etf_skip_day()` skips the signal when its ETF rule says so for that New York date (`skip`, or a `skip_on_mismatch` day)
 4. **Interval gate:** at most one execution per symbol per `TRADER_EXECUTION_INTERVAL_MINUTES`, comparing the **signal's UTC timestamp** (floored to whole seconds) against `_last_exec_time` — not wall-clock arrival time. This keeps ES and NQ aligned when they share the same QS bar timestamp.
-5. **STABLE:** no order; timer still updated
-6. **UP / DOWN:** call `_execute()`
+5. **Smoothing** (`TRADER_SMOOTHING_PERCENT` > 0): every signal that passed steps 1–3 since the last decision is kept in `_recent_signals`. At the decision, `_smoothed_signal()` sums them (UP +1, STABLE 0, DOWN −1); the direction is the sign of the sum if at least X% of the signals agree with it, otherwise STABLE. With 0 (default) the current signal decides. The list is cleared at each decision and each new day.
+6. **STABLE:** no order; timer still updated
+7. **UP / DOWN:** call `_execute()`
 
 #### Broker-reconciled execution (`_execute`)
 
@@ -502,6 +503,7 @@ Full reference of settings, brokers and symbols: [README.md § Configuration ref
 | `TRADER_DAILY_START_CAPITAL` | Daily notional budget, split across symbols for order sizing (default 1,000,000) |
 | `TRADER_SYMBOL_CAPITAL` | Per-symbol capital allocation (e.g. `ES:60000,NQ:40000`); overrides equal split |
 | `TRADER_EXECUTION_INTERVAL_MINUTES` | Execution gate (one trade per symbol per interval) |
+| `TRADER_SMOOTHING_PERCENT` | `0` = decide on the current signal; `X` = decide on the sum of signals since the last decision, only if X% agree |
 | `TRADER_ALLOWED_SYMBOLS` | Required. Filters QS symbols (any alias: `ES`, `SPY`, `S&P500`); the name also picks the Ironbeam contract size |
 | `TRADER_BROKER` | Selects the broker (`simulated` = no real orders, the default); drives fractional vs whole-share sizing |
 | `ALPACA_PAPER` | Paper vs live account when `TRADER_BROKER=alpaca` |

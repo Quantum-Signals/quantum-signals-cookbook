@@ -881,3 +881,36 @@ class TestEtfMismatchDays:
         # 2026-10-15 02:00 UTC is still 2026-10-14 in New York: a mismatch day.
         strategy.handle_signal(FakeSignal(symbol="CL", signal=Signal.UP, signal_time_utc="2026-10-15T02:00:00Z"))
         assert broker.get_open_positions() == []
+
+
+class TestSmoothing:
+    """TRADER_SMOOTHING_PERCENT: decide on every signal since the last decision."""
+
+    def _run(self, smoothing_percent: int, signals: list[int]) -> float:
+        """First signal at 00:00 is a decision; the rest fall in 00:01..00:05, the last at 00:05 decides."""
+        settings = _make_settings(smoothing_percent=smoothing_percent)
+        broker = SimulatedBroker(SimulatedSettings(price_jitter=0.0))
+        broker.connect()
+        strategy = MomentumStrategy(broker, PerformanceTracker(), settings)
+        strategy.handle_signal(FakeSignal("ES", Signal.STABLE, signal_time_utc="2026-01-01T00:00:00Z"))
+        for minute, sig in enumerate(signals, start=1):
+            ts = f"2026-01-01T00:{minute:02d}:00Z"
+            strategy.handle_signal(FakeSignal("ES", sig, signal_time_utc=ts))
+        positions = broker.get_open_positions()
+        return positions[0]["pos"] if positions else 0.0
+
+    def test_no_smoothing_uses_last_signal(self):
+        assert self._run(0, [Signal.DOWN] * 4 + [Signal.UP]) > 0
+
+    def test_smoothing_trades_when_enough_agree(self):
+        assert self._run(80, [Signal.DOWN] * 4 + [Signal.UP]) < 0
+
+    def test_smoothing_holds_when_too_few_agree(self):
+        assert self._run(80, [Signal.DOWN] * 3 + [Signal.UP] * 2) == 0
+
+    def test_smoothing_stable_counts_against_agreement(self):
+        assert self._run(80, [Signal.UP] * 3 + [Signal.STABLE] * 2) == 0
+
+    def test_smoothing_percent_validated(self):
+        with pytest.raises(ValueError):
+            _make_settings(smoothing_percent=120)
