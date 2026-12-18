@@ -67,7 +67,24 @@ class TestPerformanceTracker:
         pt.record_trade("ES", "BUY", 2)
         pt.record_trade("NQ", "SHORT", 1)
         pt.record_trade("ES", "SELL", 0.5)
-        assert pt.order_counts() == {"BUY": 2, "SELL": 1, "SHORT": 1, "COVER": 0}
+        assert pt.order_counts() == {"BUY": 1, "SELL": 1, "SHORT": 1, "COVER": 0}
+
+    def test_each_fill_counts_once_whatever_its_size(self):
+        # A close that fills 19 whole shares and then 3.9597 is two fills, not 20.
+        pt = PerformanceTracker()
+        pt.record_trade("ES", "SELL", 19)
+        pt.record_trade("ES", "SELL", 3.9597)
+        stats = pt.symbol_stats["ES"]
+        assert stats.trade_counts["SELL"] == 2
+        assert stats.traded_qty["SELL"] == pytest.approx(22.9597)
+
+    def test_reset_clears_fills_and_quantities(self):
+        pt = PerformanceTracker()
+        pt.record_trade("ES", "BUY", 4.5)
+        pt.reset()
+        stats = pt.symbol_stats["ES"]
+        assert stats.trade_counts["BUY"] == 0
+        assert stats.traded_qty["BUY"] == 0.0
 
     def test_zero_pnl_counts_as_loss(self):
         pt = PerformanceTracker()

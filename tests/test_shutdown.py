@@ -586,8 +586,9 @@ def test_summary_shows_the_account_value_before_and_after_the_close():
 def test_closing_orders_are_counted_under_the_instrument():
     b = ScriptedBroker({"SPY": -6})
     _, left, perf = _close(b)
-    assert left == {} and perf.order_counts()["COVER"] == 6  # counted in contracts, like entries
+    assert left == {} and perf.order_counts()["COVER"] == 1  # one fill
     assert list(perf.symbol_stats) == ["ES"]
+    assert perf.symbol_stats["ES"].traded_qty["COVER"] == 6
 
 
 def test_bot_refuses_to_start_without_symbols(monkeypatch, tmp_path):
