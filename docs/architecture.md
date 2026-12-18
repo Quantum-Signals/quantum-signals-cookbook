@@ -504,7 +504,7 @@ Full reference of settings, brokers and symbols: [README.md § Configuration ref
 | `TRADER_SYMBOL_CAPITAL` | Per-symbol capital allocation (e.g. `ES:60000,NQ:40000`); overrides equal split |
 | `TRADER_EXECUTION_INTERVAL_MINUTES` | Execution gate (one trade per symbol per interval) |
 | `TRADER_SMOOTHING_PERCENT` | `0` = decide on the current signal; `X` = decide on the sum of signals since the last decision, only if X% agree |
-| `TRADER_ALLOWED_SYMBOLS` | Required. Filters QS symbols (any alias: `ES`, `SPY`, `S&P500`); the name also picks the Ironbeam contract size |
+| `TRADER_ALLOWED_SYMBOLS` | Required. Filters QS symbols (any alias: `ES`, `SPY`, `S&P500`); the name also picks the Ironbeam contract size. Under Docker Compose, `ALPACA_ALLOWED_SYMBOLS` / `IRONBEAM_ALLOWED_SYMBOLS` replace it for that bot |
 | `TRADER_BROKER` | Selects the broker (`simulated` = no real orders, the default); drives fractional vs whole-share sizing |
 | `ALPACA_PAPER` | Paper vs live account when `TRADER_BROKER=alpaca` |
 | `TRADER_FOLLOW_SIGNAL_WINDOWS` | Gates entries to each signal's published window and closes at its exit time |

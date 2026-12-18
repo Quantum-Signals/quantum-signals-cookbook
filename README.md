@@ -137,10 +137,21 @@ that writes its own log folder:
 | `simulated` | `SIM_*` (no broker, no real orders) | `logs/simulated/` |
 
 All bots share `QUANTUMSIGNALS_API_KEY` and every `TRADER_*` setting. Each service sets its own
-`TRADER_BROKER`, so that variable is ignored. With a shared `TRADER_ALLOWED_SYMBOLS`, currencies added for
-Ironbeam (`M6E`, …) are skipped by the Alpaca bot but still take a share of its `TRADER_DAILY_START_CAPITAL`;
-give the other instruments their amounts with `TRADER_SYMBOL_CAPITAL` if that matters. A bot receives only the variables listed in
+`TRADER_BROKER`, so that variable is ignored. A bot receives only the variables listed in
 `docker-compose.yml`; an unset one falls back to the bot's default.
+
+**Different instruments per bot.** Set `ALPACA_ALLOWED_SYMBOLS` and `IRONBEAM_ALLOWED_SYMBOLS` to give each bot
+its own list; a bot whose variable is not set uses `TRADER_ALLOWED_SYMBOLS`. For example, futures on Ironbeam
+and ETFs on Alpaca:
+
+```bash
+IRONBEAM_ALLOWED_SYMBOLS=M6E,M6B,M6A,MCL
+ALPACA_ALLOWED_SYMBOLS=SPY,QQQ,GLD,SLV
+```
+
+With one shared list instead, instruments the Alpaca bot cannot trade (the currencies, see
+[Symbols](#symbols)) are skipped but still take a share of its `TRADER_DAILY_START_CAPITAL`; give the
+others their amounts with `TRADER_SYMBOL_CAPITAL` if that matters.
 
 **First setup**
 
@@ -521,6 +532,7 @@ variables listed in `docker-compose.yml`.
 | `ALPACA_SECRET_KEY` | (required) | Alpaca secret key |
 | `ALPACA_PAPER` | `true` | `true` trades the paper account; `false` the live account (real money) |
 | `ALPACA_USE_MARKET_ORDERS` | `true` | `false` sends limit orders at the last price |
+| `ALPACA_ALLOWED_SYMBOLS` | (empty) | Docker Compose only: instruments for the Alpaca bot, replacing `TRADER_ALLOWED_SYMBOLS` |
 
 ### Ironbeam
 
@@ -536,6 +548,7 @@ variables listed in `docker-compose.yml`.
 | `IRONBEAM_FILL_TIMEOUT_S` | `10` | Seconds to wait for a limit order to fill; an unfilled order stays working |
 | `IRONBEAM_HTTP_TIMEOUT_S` | `15` | Timeout of each request, in seconds |
 | `IRONBEAM_DIAGNOSTICS` | `true` | Log read-only account and margin checks around each order |
+| `IRONBEAM_ALLOWED_SYMBOLS` | (empty) | Docker Compose only: instruments for the Ironbeam bot, replacing `TRADER_ALLOWED_SYMBOLS` |
 
 ## Further documentation
 

@@ -16,7 +16,9 @@
 # closes everything on its account.
 
 # Settings every bot reads (src/trader/config.py). TRADER_BROKER is set per
-# service below and is deliberately not passed through.
+# service below and is deliberately not passed through. The alpaca and
+# ironbeam bots can trade their own instruments: ALPACA_ALLOWED_SYMBOLS and
+# IRONBEAM_ALLOWED_SYMBOLS, when set, replace TRADER_ALLOWED_SYMBOLS for that bot.
 x-trader-env: &trader-env
   # Checked for every service, active or not, so only secrets that all bots
   # need can be required here.
@@ -53,6 +55,7 @@ services:
     environment:
       <<: *trader-env
       TRADER_BROKER: alpaca
+      TRADER_ALLOWED_SYMBOLS: ${ALPACA_ALLOWED_SYMBOLS:-${TRADER_ALLOWED_SYMBOLS:-}}
       # qs_trader_broker_alpaca/settings.py
       ALPACA_API_KEY:
       ALPACA_SECRET_KEY:
@@ -67,6 +70,7 @@ services:
     environment:
       <<: *trader-env
       TRADER_BROKER: ironbeam
+      TRADER_ALLOWED_SYMBOLS: ${IRONBEAM_ALLOWED_SYMBOLS:-${TRADER_ALLOWED_SYMBOLS:-}}
       # qs_trader_broker_ironbeam/settings.py
       IRONBEAM_API_KEY:
       IRONBEAM_USERNAME:
