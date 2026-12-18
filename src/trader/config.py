@@ -110,6 +110,11 @@ class Settings(BaseSettings):
     symbol_capital: Annotated[dict[str, float], NoDecode] = {}
     signal_queue_maxsize: int = 0  # 0 = unlimited (Queue default)
     execution_interval_minutes: int = 5
+    # Smoothing of the decision rule. 0 = none: the direction is the signal at
+    # the decision point. X (1-100) = sum every signal since the previous
+    # decision (UP=+1, STABLE=0, DOWN=-1), take the sign of the sum, and trade
+    # only if at least X% of those signals agree with it; otherwise hold.
+    smoothing_percent: int = 0
     # How often to print the account info panel. Independent of decision interval.
     #   0 or negative = print after each BUY/SELL action (default, recommended)
     #   positive N    = print every N minutes
@@ -169,6 +174,13 @@ class Settings(BaseSettings):
                 f"execution_interval_minutes must be positive (got {v}). "
                 "Use at least 1 minute."
             )
+        return v
+
+    @field_validator("smoothing_percent")
+    @classmethod
+    def _validate_smoothing(cls, v: int) -> int:
+        if not 0 <= v <= 100:
+            raise ValueError(f"smoothing_percent must be between 0 and 100 (got {v}).")
         return v
 
     @field_validator("daily_start_capital")

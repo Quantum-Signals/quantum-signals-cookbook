@@ -195,6 +195,9 @@ class MomentumStrategy(StrategyBase):
 
         self._interval_minutes = settings.execution_interval_minutes
         self._interval_s = self._interval_minutes * 60
+        self._smoothing_percent = settings.smoothing_percent
+        # Signals seen since the last decision, per symbol (used by smoothing).
+        self._recent_signals: dict[str, list[int]] = {}
         # Broker capability, not a broker name: any broker that declares
         # supports_fractional gets fractional sizing (see BrokerBase).
         self._use_fractional = broker.supports_fractional
@@ -255,6 +258,7 @@ class MomentumStrategy(StrategyBase):
         self._total_cost.clear()
         self._last_exec_time.clear()
         self._position_reserve.clear()
+        self._recent_signals.clear()
         logger.debug("MomentumStrategy: per-day state cleared")
 
     # ------------------------------------------------------------------
@@ -362,6 +366,8 @@ class MomentumStrategy(StrategyBase):
         if self._etf_skip_day(canon, signal_ts):
             return
 
+        self._recent_signals.setdefault(canon, []).append(sig)
+
         elapsed = signal_ts - self._last_exec_time.get(canon, 0.0)
         if elapsed < self._interval_s:
             remaining = self._interval_s - elapsed
@@ -370,6 +376,10 @@ class MomentumStrategy(StrategyBase):
             )
             return
 
+        if self._smoothing_percent:
+            sig = self._smoothed_signal(canon)
+        self._recent_signals.pop(canon, None)
+
         if sig == Signal.STABLE:
             net = self._net_qty.get(canon, 0.0)
             logger.info(f"  -> STABLE — holding {canon} (net: {_fmt_signed_qty(net)})")
@@ -377,6 +387,24 @@ class MomentumStrategy(StrategyBase):
             return
 
         self._execute(canon, sym, sig, signal_ts)
+
+    def _smoothed_signal(self, canon: str) -> int:
+        """Direction from every signal since the last decision, or STABLE if they disagree.
+
+        UP counts +1, STABLE 0, DOWN -1. The direction is the sign of the sum,
+        kept only if at least ``smoothing_percent`` of the signals agree with it.
+        """
+        values = self._recent_signals.get(canon, [])
+        total = sum(1 if s == Signal.UP else -1 if s == Signal.DOWN else 0 for s in values)
+        if total == 0:
+            return Signal.STABLE
+        direction = Signal.UP if total > 0 else Signal.DOWN
+        agree_pct = 100 * values.count(direction) / len(values)
+        logger.info(
+            f"  -> Smoothing {canon}: {len(values)} signal(s), sum={total:+d}, "
+            f"{agree_pct:.0f}% {sig_label(direction)} (need {self._smoothing_percent}%)"
+        )
+        return direction if agree_pct >= self._smoothing_percent else Signal.STABLE
 
     def _etf_skip_day(self, canon: str, signal_ts: float) -> bool:
         """Whether an ETF rule stops *canon* from trading through its ETF that day."""
