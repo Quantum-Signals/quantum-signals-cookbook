@@ -9,6 +9,8 @@ from typing import Annotated
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from trader.schedule import parse_schedule
+
 
 # QS symbol aliases and canonical names live in qs_trader_symbols.
 # Each broker builds its tradable map from that catalog. Contract multipliers
@@ -115,6 +117,9 @@ class Settings(BaseSettings):
     # decision (UP=+1, STABLE=0, DOWN=-1), take the sign of the sum, and trade
     # only if at least X% of those signals agree with it; otherwise hold.
     smoothing_percent: int = 0
+    # TRADER_STRATEGY=schedule: when each instrument trades and exits,
+    # e.g. "MCL 10:45=2 10:50 exit=14:25; MES 09:45". Format in trader/schedule.py.
+    schedule: str = ""
     # How often to print the account info panel. Independent of decision interval.
     #   0 or negative = print after each BUY/SELL action (default, recommended)
     #   positive N    = print every N minutes
@@ -181,6 +186,12 @@ class Settings(BaseSettings):
     def _validate_smoothing(cls, v: int) -> int:
         if not 0 <= v <= 100:
             raise ValueError(f"smoothing_percent must be between 0 and 100 (got {v}).")
+        return v
+
+    @field_validator("schedule")
+    @classmethod
+    def _validate_schedule(cls, v: str) -> str:
+        parse_schedule(v)  # raises ValueError naming the part it cannot read
         return v
 
     @field_validator("daily_start_capital")
