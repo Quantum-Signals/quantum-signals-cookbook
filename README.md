@@ -425,7 +425,9 @@ TRADER_ALLOWED_SYMBOLS=MES,MCL
 TRADER_SCHEDULE=MCL 10:45=2 10:50 10:55 11:00 exit=14:25; MES 09:45 09:50 exit=15:50
 ```
 
-- One part per instrument, separated by `;`. Each instrument must also be in `TRADER_ALLOWED_SYMBOLS`.
+- One part per instrument, separated by `;`. Each instrument must also be in `TRADER_ALLOWED_SYMBOLS`. Under
+  Docker Compose, `ALPACA_SCHEDULE` and `IRONBEAM_SCHEDULE` give each bot its own schedule (a quantity is
+  shares on Alpaca and contracts on Ironbeam).
 - Each `HH:MM` (in `TRADER_SESSION_TIMEZONE`) is a time to trade: the signal stamped at that minute decides.
   Up buys, down sells, stable does nothing. It trades 1 contract or share, or `N` with `=N`. Signals at other
   times are ignored.
@@ -559,6 +561,7 @@ variables listed in `docker-compose.yml`.
 | `ALPACA_PAPER` | `true` | `true` trades the paper account; `false` the live account (real money) |
 | `ALPACA_USE_MARKET_ORDERS` | `true` | `false` sends limit orders at the last price |
 | `ALPACA_ALLOWED_SYMBOLS` | (empty) | Docker Compose only: instruments for the Alpaca bot, replacing `TRADER_ALLOWED_SYMBOLS` |
+| `ALPACA_SCHEDULE` | (empty) | Docker Compose only: schedule for the Alpaca bot, replacing `TRADER_SCHEDULE` |
 
 ### Ironbeam
 
@@ -575,6 +578,7 @@ variables listed in `docker-compose.yml`.
 | `IRONBEAM_HTTP_TIMEOUT_S` | `15` | Timeout of each request, in seconds |
 | `IRONBEAM_DIAGNOSTICS` | `true` | Log read-only account and margin checks around each order |
 | `IRONBEAM_ALLOWED_SYMBOLS` | (empty) | Docker Compose only: instruments for the Ironbeam bot, replacing `TRADER_ALLOWED_SYMBOLS` |
+| `IRONBEAM_SCHEDULE` | (empty) | Docker Compose only: schedule for the Ironbeam bot, replacing `TRADER_SCHEDULE` |
 
 ## Further documentation
 
