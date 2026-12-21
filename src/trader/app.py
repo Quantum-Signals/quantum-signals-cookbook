@@ -27,6 +27,7 @@ from trader.reporting import (
 )
 from trader.strategy.base import StrategyBase
 from trader.strategy.momentum import MomentumStrategy
+from trader.strategy.schedule import ScheduleStrategy
 from trader.streaming import stream_signals_thread
 
 # Seconds before trying again to flatten, to exit an instrument or to read its times.
@@ -35,6 +36,7 @@ _RETRY_S = 60.0
 # Add future strategies here: TRADER_STRATEGY=<name> → StrategyBase subclass.
 _STRATEGIES: dict[str, type[StrategyBase]] = {
     "momentum": MomentumStrategy,
+    "schedule": ScheduleStrategy,
 }
 
 
@@ -645,7 +647,12 @@ def main() -> None:
         if windows is not None and windows.load():
             # Said at startup, not only when the first session opens hours later.
             windows.warn_session_start(_compute_next_session_window(datetime.now(tz), settings)[0])
-        strategy = strategy_cls(broker, perf, settings, windows=windows)
+        try:
+            strategy = strategy_cls(broker, perf, settings, windows=windows)
+        except ValueError as exc:  # e.g. a schedule naming instruments that are not allowed
+            logger.critical(str(exc))
+            shutdown_reason = "invalid strategy settings"
+            sys.exit(1)
         strategy.sync_positions()
 
         def check_exits(eod_dt: datetime) -> bool:
@@ -720,7 +727,7 @@ def main() -> None:
             if can_trade:
                 reached_eod = _run_trading_day(
                     eod_dt, tz, broker, strategy, perf, settings, stop_event, signal_queue,
-                    check_exits if windows is not None else None,
+                    check_exits if windows is not None and not strategy.manages_exits else None,
                 )
             else:
                 reached_eod = not stop_event.is_set()

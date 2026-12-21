@@ -182,7 +182,8 @@ entry window opens before `TRADER_SESSION_START_TIME`, naming the start time to 
 │   ├── streaming.py        # QS SSE → queue
 │   ├── reporting.py        # report_once snapshots
 │   ├── brokers/            # create_broker discovery only (no concrete brokers)
-│   └── strategy/           # momentum
+│   ├── schedule.py         # TRADER_SCHEDULE parsing, exit split
+│   └── strategy/           # momentum, schedule
 ├── src/symbols/            # qs-trader-symbols: QS catalog, alias normalization, broker maps
 │   └── tests/              #   catalog tests
 ├── src/brokers/            # broker packages (uv workspace members)
@@ -207,7 +208,7 @@ entry window opens before `TRADER_SESSION_START_TIME`, naming the start time to 
 | Symbols | `src/symbols/` (`qs_trader_symbols`) | `canonicalize`, `parse_allowed_symbols`, broker map helpers |
 | Ingestion | `streaming.py` | `stream_signals_thread` |
 | Execution | `trader/brokers/` (discovery) + `src/brokers/*` (packages) | `create_broker`, `BrokerBase` implementations |
-| Logic | `strategy/*` | `MomentumStrategy` |
+| Logic | `strategy/*`, `schedule.py` | `MomentumStrategy`, `ScheduleStrategy` |
 | Metrics | `models.py`, `reporting.py` | `PerformanceTracker`, `report_once` |
 
 ### Brokers (separate workspace packages)
@@ -230,8 +231,9 @@ Broker-specific quirks worth knowing here:
 
 | Class | File | Role |
 |-------|------|------|
-| `StrategyBase` | `base.py` | `handle_signal`, optional `tick`, `sync_positions`, `reset_for_new_day` |
+| `StrategyBase` | `base.py` | `handle_signal`, optional `tick`, `sync_positions`, `reset_for_new_day`; `manages_exits` |
 | `MomentumStrategy` | `momentum.py` | Interval-based sized slices |
+| `ScheduleStrategy` | `schedule.py` | Trades the quantity listed at each time in `TRADER_SCHEDULE`; `tick()` closes each instrument over 5 minutes from its `exit=` time (`trader.schedule.exit_split`). Sets `manages_exits` |
 
 Register new strategies in `app._STRATEGIES`.
 
@@ -499,7 +501,8 @@ Full reference of settings, brokers and symbols: [README.md § Configuration ref
 
 | Variable | Effect |
 |----------|--------|
-| `TRADER_STRATEGY` | Strategy name (`momentum`) |
+| `TRADER_STRATEGY` | Strategy name (`momentum` or `schedule`) |
+| `TRADER_SCHEDULE` | `schedule` only: slots and exit time per instrument, e.g. `MCL 10:45=2 10:50 exit=14:25; MES 09:45` |
 | `TRADER_DAILY_START_CAPITAL` | Daily notional budget, split across symbols for order sizing (default 1,000,000) |
 | `TRADER_SYMBOL_CAPITAL` | Per-symbol capital allocation (e.g. `ES:60000,NQ:40000`); overrides equal split |
 | `TRADER_EXECUTION_INTERVAL_MINUTES` | Execution gate (one trade per symbol per interval) |
@@ -571,6 +574,7 @@ uv run pytest -v
 | `tests/test_shutdown.py` | Closing on every stop path, until flat; no start without symbols |
 | `tests/test_market_calendar.py` | US holidays and half days |
 | `tests/test_strategy.py` | `MomentumStrategy` + `FakeSignal` |
+| `tests/test_schedule.py` | `TRADER_SCHEDULE` parsing, exit split, `ScheduleStrategy` entries and exits |
 | `src/symbols/tests/test_catalog.py` | QS symbol catalog |
 | `src/brokers/ironbeam/tests/test_ironbeam_broker.py` | `IronbeamBroker` against a fake Ironbeam REST session |
 | `src/brokers/alpaca/tests/test_alpaca_broker.py` | `AlpacaBroker` symbol map and instrument kind |

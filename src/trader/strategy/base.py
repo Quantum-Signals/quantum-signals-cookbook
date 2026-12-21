@@ -6,6 +6,11 @@ from abc import ABC, abstractmethod
 class StrategyBase(ABC):
     """Interface that all trading strategies must implement."""
 
+    # True when the strategy closes positions at their exit times itself. The
+    # app then skips its own close at each signal's published exit time; the
+    # end-of-session close still applies.
+    manages_exits: bool = False
+
     @abstractmethod
     def handle_signal(self, signal: object) -> None:
         """React to a single QuantumSignals signal object."""

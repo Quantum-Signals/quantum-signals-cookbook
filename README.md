@@ -24,6 +24,7 @@ You can add your own broker without changing the bot itself; see [docs/brokers.m
 - [Brokers](#brokers)
 - [Symbols](#symbols)
 - [The momentum strategy](#the-momentum-strategy)
+- [The schedule strategy](#the-schedule-strategy)
 - [The trading day](#the-trading-day)
 - [Logs](#logs)
 - [Configuration reference](#configuration-reference)
@@ -359,7 +360,8 @@ instruments you have no subscription for.
 
 ## The momentum strategy
 
-`momentum` is the only strategy today (`TRADER_STRATEGY=momentum`).
+The default strategy (`TRADER_STRATEGY=momentum`). To trade at fixed times instead, see
+[The schedule strategy](#the-schedule-strategy).
 
 - **Timing.** The bot trades each instrument at most once per `TRADER_EXECUTION_INTERVAL_MINUTES` (5 by
   default), measured on the signals' own timestamps.
@@ -411,6 +413,29 @@ For example, with `TRADER_DAILY_START_CAPITAL=150000`, `TRADER_ALLOWED_SYMBOLS=R
 The bot warns at startup when an instrument in `TRADER_SYMBOL_CAPITAL` is not in `TRADER_ALLOWED_SYMBOLS` (its
 amount is ignored), or when the listed amounts add up to more than `TRADER_DAILY_START_CAPITAL` (the
 instruments not listed then get nothing).
+
+## The schedule strategy
+
+`TRADER_STRATEGY=schedule` trades each instrument only at the times listed in `TRADER_SCHEDULE`, and closes
+the position at the exit time you give.
+
+```env
+TRADER_STRATEGY=schedule
+TRADER_ALLOWED_SYMBOLS=MES,MCL
+TRADER_SCHEDULE=MCL 10:45=2 10:50 10:55 11:00 exit=14:25; MES 09:45 09:50 exit=15:50
+```
+
+- One part per instrument, separated by `;`. Each instrument must also be in `TRADER_ALLOWED_SYMBOLS`.
+- Each `HH:MM` (in `TRADER_SESSION_TIMEZONE`) is a time to trade: the signal stamped at that minute decides.
+  Up buys, down sells, stable does nothing. It trades 1 contract or share, or `N` with `=N`. Signals at other
+  times are ignored.
+- The position is held until `exit=HH:MM`, then closed over 5 minutes, centred: 2 contracts close at minutes
+  2 and 4, 6 contracts as 1, 1, 2, 1, 1. Without `exit=`, it is closed at the session end.
+- Example: MCL with quantities 2, 1, 1, 1 and signals up, stable, down, up is long 2, 2, 1, then 2.
+- The bot does not start if `TRADER_SCHEDULE` is empty, cannot be read, or names an instrument that is not
+  allowed. It warns about times outside the session hours, which are not traded.
+
+The sizing settings of the momentum strategy are not used.
 
 ## The trading day
 
@@ -480,7 +505,7 @@ variables listed in `docker-compose.yml`.
 |---|---|---|
 | `QUANTUMSIGNALS_API_KEY` | (required) | Your QuantumSignals API key. Required with every broker |
 | `TRADER_BROKER` | `simulated` | `simulated`, `alpaca`, `ironbeam`, or any other installed broker. Under Docker Compose, set by each service |
-| `TRADER_STRATEGY` | `momentum` | Trading strategy. `momentum` is the only one today |
+| `TRADER_STRATEGY` | `momentum` | Trading strategy: `momentum`, or `schedule` to trade at fixed times |
 | `TRADER_ALLOWED_SYMBOLS` | (required) | Instruments to trade, comma-separated; see [Symbols](#symbols). The bot does not start when it is empty |
 
 ### Sizing and timing
@@ -491,6 +516,7 @@ variables listed in `docker-compose.yml`.
 | `TRADER_SYMBOL_CAPITAL` | (empty) | Capital per instrument, for example `ES:60000,NQ:40000`. Any instrument name works |
 | `TRADER_EXECUTION_INTERVAL_MINUTES` | `5` | Minutes between two trades of the same instrument |
 | `TRADER_SMOOTHING_PERCENT` | `0` | `0` = no smoothing. `X` (1–100) = trade only if at least X% of the signals since the previous decision agree with their sum; see [Smoothing](#smoothing) |
+| `TRADER_SCHEDULE` | (empty) | Schedule strategy only: the times each instrument trades and exits; see [The schedule strategy](#the-schedule-strategy) |
 
 ### Trading day
 
